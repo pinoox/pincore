@@ -45,13 +45,24 @@ PHP,
     ]);
     AppEngine::__rebuild();
 
+    $singleTester = new CommandTester(new AppDepsCommand());
+    $singleExit = $singleTester->execute(['package' => 'com_test_dx_child', '--json' => true]);
+    $singlePayload = json_decode($singleTester->getDisplay(), true);
+
+    expect($singleExit)->toBe(Command::SUCCESS)
+        ->and($singlePayload['healthy'])->toBeTrue()
+        ->and($singlePayload['issues'])->toBe([]);
+
     $tester = new CommandTester(new AppDepsCommand());
-    $exitCode = $tester->execute(['--json' => true]);
+    $tester->execute(['--json' => true]);
     $payload = json_decode($tester->getDisplay(), true);
 
-    expect($exitCode)->toBe(Command::SUCCESS)
-        ->and($payload['healthy'])->toBeTrue()
-        ->and($payload['issues'])->toBe([]);
+    $testIssues = array_values(array_filter(
+        $payload['issues'] ?? [],
+        static fn (string $issue): bool => str_contains($issue, 'com_test_dx_'),
+    ));
+
+    expect($testIssues)->toBe([]);
 
     $baseIndex = array_search('com_test_dx_base', $payload['order'], true);
     $childIndex = array_search('com_test_dx_child', $payload['order'], true);

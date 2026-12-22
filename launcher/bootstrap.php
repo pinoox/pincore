@@ -29,6 +29,7 @@ $loader = require PINOOX_BASE_PATH . '/vendor/autoload.php';
 
 if ($loader instanceof Composer\Autoload\ClassLoader) {
     $loader->addPsr4('Pinoox\\', PINOOX_CORE_PATH, true);
+    \Pinoox\Component\Kernel\Loader::set($loader, PINOOX_BASE_PATH);
 }
 
 \Pinoox\Component\Helpers\EnvBootstrap::load(PINOOX_BASE_PATH);

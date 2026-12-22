@@ -7,12 +7,25 @@
 $coreTestsDir = rtrim(str_replace('\\', '/', __DIR__), '/');
 $platformRoot = null;
 
-foreach ([4, 3, 2, 1] as $depth) {
-    $candidate = dirname($coreTestsDir, $depth);
+$configuredBase = defined('PINOOX_BASE_PATH')
+    ? (string) PINOOX_BASE_PATH
+    : (getenv('PINOOX_BASE_PATH') ?: null);
 
-    if (is_file($candidate . '/platform/launcher/core-path.php')) {
+if (is_string($configuredBase) && trim($configuredBase) !== '') {
+    $candidate = rtrim(str_replace('\\', '/', trim($configuredBase)), '/');
+    if (is_file($candidate . '/platform/launcher/core-path.php') || is_file($candidate . '/launcher/core-path.php')) {
         $platformRoot = $candidate;
-        break;
+    }
+}
+
+if ($platformRoot === null) {
+    foreach ([4, 3, 2, 1] as $depth) {
+        $candidate = dirname($coreTestsDir, $depth);
+
+        if (is_file($candidate . '/platform/launcher/core-path.php')) {
+            $platformRoot = $candidate;
+            break;
+        }
     }
 }
 
@@ -42,6 +55,18 @@ foreach ([
         break;
     }
 }
+
+if (!defined('PINOOX_CORE_PATH')) {
+    $resolvedCore = function_exists('pinoox_resolve_configured_core_path')
+        ? pinoox_resolve_configured_core_path($platformRoot)
+        : dirname($coreTestsDir);
+    define('PINOOX_CORE_PATH', rtrim(str_replace('\\', '/', $resolvedCore), '/') . '/');
+}
+
+if (!defined('PINOOX_BASE_PATH')) {
+    define('PINOOX_BASE_PATH', rtrim(str_replace('\\', '/', $platformRoot), '/'));
+}
+
 require_once PINOOX_CORE_PATH . 'launcher/test-paths.php';
 $loader = require PINOOX_BASE_PATH . '/vendor/autoload.php';
 
@@ -99,6 +124,23 @@ if ($testClassLoader instanceof Composer\Autoload\ClassLoader) {
     $appsAutoload = rtrim(str_replace('\\', '/', PINOOX_BASE_PATH), '/') . '/apps/';
     if (is_dir($appsAutoload)) {
         $testClassLoader->addPsr4('App\\', $appsAutoload, true);
+    }
+
+    // Single-app & workspace projects register packages in platform/apps.config.php
+    foreach ([
+        rtrim(str_replace('\\', '/', PINOOX_BASE_PATH), '/') . '/platform/apps.config.php',
+        rtrim(str_replace('\\', '/', PINOOX_BASE_PATH), '/') . '/config/apps.config.php',
+    ] as $registryConfig) {
+        if (!is_file($registryConfig)) {
+            continue;
+        }
+
+        foreach (\Pinoox\Support\AppRegistry::load($registryConfig, PINOOX_BASE_PATH) as $regPkg => $regPath) {
+            if (is_string($regPath) && $regPath !== '' && is_dir($regPath)) {
+                $testClassLoader->addPsr4('App\\' . $regPkg . '\\', rtrim(str_replace('\\', '/', $regPath), '/') . '/', true);
+            }
+        }
+        break;
     }
 
     \Pinoox\Component\Kernel\Loader::set($testClassLoader, PINOOX_BASE_PATH);

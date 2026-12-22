@@ -18,6 +18,17 @@ if ($includeProjectApps === false || $includeProjectApps === '') {
     $_SERVER['PINOOX_TEST_INCLUDE_PROJECT_APPS'] = '1';
 }
 
+// Single-app projects pass $appDir with their own platform/launcher/core-path.php
+// so symlinked vendor/pinoox/pincore resolves PINOOX_BASE_PATH to the app root.
+if (
+    isset($appDir)
+    && is_string($appDir)
+    && !defined('PINOOX_BASE_PATH')
+    && is_file(rtrim(str_replace('\\', '/', $appDir), '/') . '/platform/launcher/core-path.php')
+) {
+    define('PINOOX_BASE_PATH', rtrim(str_replace('\\', '/', $appDir), '/'));
+}
+
 require_once __DIR__ . '/bootstrap.php';
 
 $platformRoot = defined('PINOOX_BASE_PATH')
