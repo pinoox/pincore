@@ -116,11 +116,9 @@ class AppProvider
             $subRequest->clearSession();
             $subRequest->attributes = new ParameterBag();
 
-            if ($attributes === []) {
-                $attributes = $this->app->router()->matchRequest($subRequest);
-            }
-
-            $subRequest->attributes->add($attributes);
+            $appRouter = $this->app->getAppRouter();
+            $previousRequest = $appRouter->getRequest();
+            $appRouter->setRequest($subRequest);
 
             $kernel = $this->getKernel();
             $previousFlowManager = method_exists($kernel, 'getFlowManager') ? $kernel->getFlowManager() : null;
@@ -129,8 +127,17 @@ class AppProvider
             }
 
             try {
+                $this->prerequisite();
+
+                if ($attributes === []) {
+                    $attributes = $this->app->router()->matchRequest($subRequest);
+                }
+
+                $subRequest->attributes->add($attributes);
+
                 return $this->handle($subRequest, HttpKernelInterface::SUB_REQUEST);
             } finally {
+                $appRouter->setRequest($previousRequest);
                 if ($previousFlowManager !== null) {
                     $kernel->setFlowManager($previousFlowManager);
                 }

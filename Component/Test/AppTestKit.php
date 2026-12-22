@@ -396,10 +396,10 @@ class AppTestKit
             $options['json'] ?? null,
         );
 
-        $routePath = $options['path'] ?? (parse_url($uri, PHP_URL_PATH) ?: '/');
+        $mountPath = $options['path'] ?? '/';
 
         /** @var Response $response */
-        $response = AppProvider::meetingHandle($package, $routePath, $request);
+        $response = AppProvider::meetingHandle($package, $mountPath, $request);
 
         return new TestResponse($response);
     }

@@ -59,6 +59,10 @@ class Loader
         $vendorDir = array_key_first(ClassLoader::getRegisteredLoaders());
         $classLoader = $loaders[$vendorDir];
 
+        if ($baseDir === '' && defined('PINOOX_BASE_PATH') && is_string(\PINOOX_BASE_PATH) && \PINOOX_BASE_PATH !== '') {
+            $baseDir = \PINOOX_BASE_PATH;
+        }
+
         $baseDir = !empty($baseDir) ? $baseDir : dirname($vendorDir);
         self::set($classLoader, $baseDir);
     }

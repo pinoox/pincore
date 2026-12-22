@@ -7,4 +7,8 @@ return array (
   'name' => 'manager',
   'theme' => 'spark',
   'hidden' => true,
+  'auth' => array (
+    'mode' => 'jwt',
+    'key' => 'manager_pinoox',
+  ),
 );
