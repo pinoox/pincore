@@ -86,7 +86,7 @@ final class FrontendDevStack
     /**
      * @param array{package?: string, theme?: string, config?: array<string, mixed>, themePath?: string} $target
      */
-    private static function preferredPort(array $target): int
+    private static function explicitPreferredPort(array $target): ?int
     {
         $package = trim((string) ($target['package'] ?? ''));
         if ($package !== '') {
@@ -97,23 +97,25 @@ final class FrontendDevStack
         }
 
         $themePath = trim((string) ($target['themePath'] ?? ''));
-
         if ($themePath !== '') {
-            $explicit = FrontendConfig::readRawDevPort($themePath);
-
-            if ($explicit !== null) {
-                return $explicit;
-            }
-        } else {
-            $config = is_array($target['config'] ?? null) ? $target['config'] : [];
-            $dev = is_array($config['dev'] ?? null) ? $config['dev'] : [];
-
-            if (isset($dev['port']) && is_numeric($dev['port']) && (int) $dev['port'] > 0) {
-                return (int) $dev['port'];
-            }
+            return FrontendConfig::readRawDevPort($themePath);
         }
 
-        return ServerPort::DEFAULT_VITE_PORT;
+        $config = is_array($target['config'] ?? null) ? $target['config'] : [];
+        $dev = is_array($config['dev'] ?? null) ? $config['dev'] : [];
+        if (isset($dev['port']) && is_numeric($dev['port']) && (int) $dev['port'] > 0) {
+            return (int) $dev['port'];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array{package?: string, theme?: string, config?: array<string, mixed>, themePath?: string} $target
+     */
+    private static function preferredPort(array $target): int
+    {
+        return self::explicitPreferredPort($target) ?? ServerPort::DEFAULT_VITE_PORT;
     }
 
     /**
@@ -198,7 +200,7 @@ final class FrontendDevStack
                     'package' => $frontend->package(),
                     'themePath' => $frontend->themePath(),
                     'port' => $vitePort,
-                    'requestedPort' => self::preferredPort([
+                    'requestedPort' => self::explicitPreferredPort([
                         'package' => $frontend->package(),
                         'themePath' => $frontend->themePath(),
                         'config' => $frontend->config(),
@@ -451,7 +453,7 @@ final class FrontendDevStack
                 if ($this->isPortListening('127.0.0.1', $item['port'])) {
                     $item['ready'] = true;
                     $item['reported'] = true;
-                    $portNote = (isset($item['requestedPort']) && $item['requestedPort'] !== $item['port'])
+                    $portNote = (isset($item['requestedPort']) && $item['requestedPort'] !== null && $item['requestedPort'] !== $item['port'])
                         ? sprintf(' <fg=gray>(requested :%d reserved/busy)</>', $item['requestedPort'])
                         : '';
                     $output->writeln(sprintf(
