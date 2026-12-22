@@ -643,6 +643,7 @@ FOOTER
         string $package,
         string $action,
         string $themeOption,
+        bool $silentSingle = false,
     ): string {
         $appConfig = AppManifest::load($package);
         $hasContexts = ThemeContextRegistry::hasContexts($appConfig);
@@ -748,6 +749,7 @@ FOOTER
                 ? 'Theme contexts in ' . $package
                 : 'Themes in ' . $package,
             'labelColumn' => ($hasContexts && $contextPick) ? 'Context' : 'Theme',
+            'silentSingle' => $silentSingle,
         ]);
     }
 
@@ -767,6 +769,7 @@ FOOTER
         SymfonyStyle $io,
         string $package,
         string $themeOption,
+        bool $silentSingle = false,
     ): ?string {
         if ($themeOption !== '') {
             return ThemeFrontendDevTarget::selectionForTargets($themeOption);
@@ -776,7 +779,7 @@ FOOTER
             return ThemeFrontendDevTarget::selectionForTargets($this->resolvedDevContext);
         }
 
-        $selection = $this->resolveThemeForPackage($input, $output, $io, $package, 'dev', '');
+        $selection = $this->resolveThemeForPackage($input, $output, $io, $package, 'dev', '', $silentSingle);
 
         return ThemeFrontendDevTarget::selectionForTargets($selection);
     }
@@ -1289,8 +1292,10 @@ FOOTER
         if ($this->devAppsAuto) {
             $devTargets = ThemeFrontendDevTarget::platformTargets();
         } else {
+            $silentSingle = count($packages) > 1 || getenv('PINOOX_DEV_COMPACT_BANNER') === '1';
+
             foreach ($packages as $package) {
-                $selection = $this->resolveDevContextSelection($input, $output, $io, $package, $themeOption);
+                $selection = $this->resolveDevContextSelection($input, $output, $io, $package, $themeOption, $silentSingle);
 
                 foreach (ThemeFrontendDevTarget::targetsForPackage($package, $selection) as $target) {
                     $devTargets[] = $target;
@@ -1409,6 +1414,71 @@ FOOTER
 
             $frontends[] = $frontend;
             $sessions[] = $session;
+        }
+
+        $installRequested = (bool) $input->getOption('install') && !(bool) $input->getOption('no-install');
+        $missingDeps = [];
+
+        foreach ($frontends as $index => $frontend) {
+            if ($frontend->hasPackageJson() && !$frontend->hasInstalledDependencies()) {
+                $missingDeps[] = [
+                    'index' => $index,
+                    'package' => $targets[$index]['package'],
+                    'theme' => $targets[$index]['theme'],
+                    'themePath' => $targets[$index]['themePath'],
+                    'frontend' => $frontend,
+                ];
+            }
+        }
+
+        if ($missingDeps !== []) {
+            if ($installRequested) {
+                $io->writeln('');
+                foreach ($missingDeps as $item) {
+                    $pm = FrontendPackageManager::name($item['themePath']);
+                    $io->writeln(sprintf(
+                        '  <fg=cyan>▸</> Installing frontend dependencies for <fg=white;options=bold>%s</> <fg=gray>(theme/%s · %s)</>...',
+                        $item['package'],
+                        $item['theme'],
+                        $pm,
+                    ));
+                    $installCode = $item['frontend']->install();
+                    if ($installCode !== 0) {
+                        $io->error(sprintf(
+                            'Failed to install frontend dependencies for %s (theme/%s, exit %d).',
+                            $item['package'],
+                            $item['theme'],
+                            $installCode,
+                        ));
+
+                        return Command::FAILURE;
+                    }
+                }
+                $io->writeln('');
+            } else {
+                $io->writeln('');
+                $io->writeln(sprintf(
+                    '  <fg=red;options=bold>✗ Missing frontend dependencies (node_modules)</> for <fg=yellow>%d app(s)</>:',
+                    count($missingDeps),
+                ));
+                $missingPackages = [];
+                foreach ($missingDeps as $item) {
+                    $missingPackages[] = $item['package'];
+                    $io->writeln(sprintf(
+                        '    <fg=red>•</> <fg=white;options=bold>%s</> <fg=gray>(theme/%s)</>',
+                        $item['package'],
+                        $item['theme'],
+                    ));
+                }
+                $appsCsv = implode(',', array_values(array_unique($missingPackages)));
+                $io->writeln('');
+                $io->writeln('  <fg=cyan;options=bold>Fix:</>');
+                $io->writeln(sprintf('    <fg=green>▸</> Re-run with <fg=yellow>--install</> to install automatically'));
+                $io->writeln(sprintf('    <fg=green>▸</> Or run: <info>%s</info>', $this->cliFormat('fe install --apps=' . $appsCsv)));
+                $io->writeln('');
+
+                return Command::FAILURE;
+            }
         }
 
         if ($quietStack && $this->isNetworkMode($input)) {

@@ -45,7 +45,9 @@ trait SelectsTheme
 
         if (count($candidates) === 1) {
             $only = array_key_first($candidates);
-            $io->note('Using the only available theme: ' . $only);
+            if (empty($config['silentSingle'])) {
+                $io->note('Using the only available theme: ' . $only);
+            }
 
             return $only;
         }
