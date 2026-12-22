@@ -14,7 +14,9 @@
 
 namespace Pinoox\Terminal\Test;
 
+use Pinoox\Component\Package\AppDependency;
 use Pinoox\Component\Terminal;
+use Pinoox\Portal\App\AppEngine;
 use Pinoox\Portal\Config;
 use Pinoox\Support\SystemConfig;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -62,6 +64,8 @@ Examples:
   php pinoox test
   php pinoox test all
   php pinoox test --all
+  php pinoox test --all --apps-only
+  php pinoox test --apps=com_app_a,com_app_b
   php pinoox test platform --suite=Database
   php pinoox test com_my_shop --feature
   php pinoox test all --exclude-group=non-isolated
@@ -83,6 +87,8 @@ HELP)
             ->addOption('exclude-group', null, InputOption::VALUE_REQUIRED, 'Skip tests in a @group (e.g. non-isolated)')
             ->addOption('coverage', 'c', InputOption::VALUE_NONE, 'Generate a code coverage report')
             ->addOption('app', 'a', InputOption::VALUE_REQUIRED, 'Same as package (alias)')
+            ->addOption('apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated list of app packages to test in dependency order')
+            ->addOption('apps-only', null, InputOption::VALUE_NONE, 'With --all/all, run only app tests and skip platform tests')
             ->addOption('all', null, InputOption::VALUE_NONE, 'Run platform tests and every app that has a tests/ folder')
             ->addOption('list-suites', null, InputOption::VALUE_NONE, 'List platform test suites and exit');
     }
@@ -104,8 +110,14 @@ HELP)
         }
 
         try {
+            $appsOption = trim((string) ($input->getOption('apps') ?? ''));
+            if ($appsOption !== '') {
+                return $this->runSelectedApps($appsOption, $input, $io);
+            }
+
             $package = $this->resolvePackage($input, $output, $io);
             $suite = (string) ($input->getOption('suite') ?? '');
+            $appsOnly = (bool) $input->getOption('apps-only');
 
             if ($suite !== '' && $package !== 'platform' && $package !== 'all') {
                 $io->warning('The --suite option applies to platform tests only. Running app test path instead.');
@@ -120,6 +132,10 @@ HELP)
             }
 
             if ($package === 'all') {
+                if ($appsOnly) {
+                    return $this->runAllAppsOnly($input, $io);
+                }
+
                 $testPaths = $this->allTestPaths($input, $suite);
 
                 if ($testPaths === [] && $suite === '') {
@@ -221,6 +237,11 @@ HELP)
             $bootstrap = $this->testPath($package) . '/bootstrap.php';
             if (is_file($bootstrap)) {
                 $parts[] = '--bootstrap=' . escapeshellarg($bootstrap);
+            } else {
+                $sharedBootstrap = SystemConfig::corePath('tests/app-bootstrap.php');
+                if (is_file($sharedBootstrap)) {
+                    $parts[] = '--bootstrap=' . escapeshellarg($sharedBootstrap);
+                }
             }
         }
 
@@ -339,6 +360,86 @@ HELP)
         }
 
         return $path;
+    }
+
+    private function runSelectedApps(string $appsOption, InputInterface $input, SymfonyStyle $io): int
+    {
+        $packages = array_values(array_unique(array_filter(
+            array_map(fn (string $pkg): string => $this->normalizePackageInput($pkg), explode(',', $appsOption)),
+            static fn (string $pkg): bool => $pkg !== '',
+        )));
+
+        if ($packages === []) {
+            throw new \InvalidArgumentException('No valid packages were provided to --apps.');
+        }
+
+        foreach ($packages as $pkg) {
+            if (!AppEngine::exists($pkg)) {
+                throw new \InvalidArgumentException(sprintf("Package '%s' was not found.", $pkg));
+            }
+        }
+
+        return $this->runAppsBatch($packages, $input, $io);
+    }
+
+    private function runAllAppsOnly(InputInterface $input, SymfonyStyle $io): int
+    {
+        $packages = [];
+        foreach (array_keys(AppEngine::all()) as $pkg) {
+            if (is_dir($this->resolveTestPath((string) $pkg, $input, ''))) {
+                $packages[] = (string) $pkg;
+            }
+        }
+
+        if ($packages === []) {
+            $io->warning('No app test directories found.');
+
+            return Command::SUCCESS;
+        }
+
+        return $this->runAppsBatch($packages, $input, $io);
+    }
+
+    /**
+     * @param list<string> $packages
+     */
+    private function runAppsBatch(array $packages, InputInterface $input, SymfonyStyle $io): int
+    {
+        try {
+            $packages = AppDependency::sortForInstall($packages, AppEngine::___());
+        } catch (\Throwable) {
+            sort($packages);
+        }
+
+        $io->title('Pinoox App Tests (' . count($packages) . ')');
+        $io->definitionList(['Packages' => implode(', ', $packages)]);
+
+        $rows = [];
+        $failures = 0;
+
+        foreach ($packages as $pkg) {
+            $testPath = $this->resolveTestPath($pkg, $input, '');
+            if (!is_dir($testPath)) {
+                $rows[] = [$pkg, 'SKIPPED (no tests/)'];
+                continue;
+            }
+
+            $io->section('Testing: ' . $pkg);
+            $this->primeAppTestPackage($pkg);
+            $command = $this->buildPestCommand([$testPath], $input, '', $pkg);
+            passthru($command, $exitCode);
+
+            $ok = $exitCode === 0;
+            $rows[] = [$pkg, $ok ? 'PASS' : 'FAIL'];
+            if (!$ok) {
+                $failures++;
+            }
+        }
+
+        $io->section('App Test Summary');
+        $io->table(['Package', 'Result'], $rows);
+
+        return $failures === 0 ? Command::SUCCESS : Command::FAILURE;
     }
 
     private function printAppTestHints(SymfonyStyle $io, string $package, string $testPath): void

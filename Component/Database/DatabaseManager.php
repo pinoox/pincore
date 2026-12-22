@@ -118,6 +118,11 @@ class DatabaseManager extends Capsule
             return self::CORE_CONNECTION;
         }
 
+        $declared = $this->declaredPackageForModel($class);
+        if ($declared !== null) {
+            return $this->connectionNameForPackage($declared);
+        }
+
         if (preg_match('/^App\\\\([^\\\\]+)\\\\/', $class, $matches)) {
             return $this->connectionNameForPackage($matches[1]);
         }
@@ -239,11 +244,37 @@ class DatabaseManager extends Capsule
             return self::CORE_CONNECTION;
         }
 
+        $declared = $this->declaredPackageForModel($class);
+        if ($declared !== null) {
+            return $declared;
+        }
+
         if (preg_match('/^App\\\\([^\\\\]+)\\\\/', $class, $matches)) {
             return $matches[1];
         }
 
         return App::package();
+    }
+
+    private function declaredPackageForModel(string $class): ?string
+    {
+        if (!class_exists($class) || !is_subclass_of($class, Model::class)) {
+            return null;
+        }
+
+        try {
+            $reflection = new \ReflectionClass($class);
+            if (!$reflection->hasProperty('package')) {
+                return null;
+            }
+
+            $defaults = $reflection->getDefaultProperties();
+            $package = $defaults['package'] ?? null;
+
+            return is_string($package) && trim($package) !== '' ? trim($package) : null;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function connectionNameForPackage(?string $package = null, string $name = 'default'): string

@@ -155,6 +155,22 @@ abstract class Model extends EloquentModel
     use HasFactory, Searchable, Sortable,JoinWith;
 
     /**
+     * Optional explicit Pinoox package name (e.g. 'com_my_shop') for models
+     * outside the App\{package}\ namespace or when pinning cross-app ownership.
+     */
+    protected ?string $package = null;
+
+    /**
+     * Resolve the explicit Pinoox package declared on this model, if any.
+     */
+    public function declaredPackage(): ?string
+    {
+        return is_string($this->package) && trim($this->package) !== ''
+            ? trim($this->package)
+            : null;
+    }
+
+    /**
      * Default: package connection for App\* models (app table.prefix, e.g. app_),
      * platform for Pinoox\Model\*. Set protected $connection = 'platform' (or any
      * named connection) on a model to opt out of the package default.
@@ -163,7 +179,17 @@ abstract class Model extends EloquentModel
      */
     public function getConnectionName(): ?string
     {
-        return parent::getConnectionName() ?? DB::connectionNameForModel(static::class);
+        $explicit = parent::getConnectionName();
+        if ($explicit !== null) {
+            return $explicit;
+        }
+
+        $declaredPackage = $this->declaredPackage();
+        if ($declaredPackage !== null) {
+            return DB::connectionNameForPackage($declaredPackage);
+        }
+
+        return DB::connectionNameForModel(static::class);
     }
 
     /**

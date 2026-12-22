@@ -14,6 +14,7 @@
 namespace Pinoox\Component\Kernel\Listener;
 
 use Illuminate\Validation\ValidationException as IlluminateValidationException;
+use Pinoox\Component\Http\Api\ApiException;
 use Pinoox\Component\Http\Api\ApiResponse;
 use Pinoox\Component\Http\Response;
 use Pinoox\Component\Http\ResponseException;
@@ -33,6 +34,13 @@ class ExceptionListener implements EventSubscriberInterface
             $event->setResponse(
                 $exception->getResponse()
             );
+
+            return;
+        }
+
+        if ($exception instanceof ApiException) {
+            $event->setResponse($exception->toResponse());
+            $event->allowCustomResponseCode();
 
             return;
         }

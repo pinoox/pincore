@@ -51,3 +51,50 @@ test('FrontendPackageManager bun install without lockfile', function () {
         @rmdir($dir);
     }
 });
+
+test('FrontendPackageManager detects pnpm workspace from ancestor pnpm-workspace.yaml', function () {
+    $root = sys_get_temp_dir() . '/pinoox-ws-' . uniqid('', true);
+    $theme = $root . '/com_demo/theme/default';
+    mkdir($theme, 0777, true);
+    file_put_contents($root . '/pnpm-workspace.yaml', "packages:\n  - '*/theme/*'\n");
+    file_put_contents($root . '/pnpm-lock.yaml', "lockfileVersion: '9.0'\n");
+    file_put_contents($theme . '/package.json', '{"name":"demo-theme"}');
+
+    try {
+        expect(FrontendPackageManager::workspaceRoot($theme))->toBe(str_replace('\\', '/', $root))
+            ->and(FrontendPackageManager::name($theme))->toBe('pnpm')
+            ->and(FrontendPackageManager::installCommand($theme))->toBe(['install', '--frozen-lockfile']);
+    } finally {
+        @unlink($theme . '/package.json');
+        @rmdir($theme);
+        @rmdir($root . '/com_demo/theme');
+        @rmdir($root . '/com_demo');
+        @unlink($root . '/pnpm-lock.yaml');
+        @unlink($root . '/pnpm-workspace.yaml');
+        @rmdir($root);
+    }
+});
+
+test('FrontendPackageManager detects yarn workspace from ancestor package.json workspaces', function () {
+    $root = sys_get_temp_dir() . '/pinoox-yarn-ws-' . uniqid('', true);
+    $theme = $root . '/apps/com_demo/theme/default';
+    mkdir($theme, 0777, true);
+    file_put_contents($root . '/package.json', json_encode(['private' => true, 'workspaces' => ['apps/*/theme/*']]));
+    file_put_contents($root . '/yarn.lock', "# yarn lockfile v1\n");
+    file_put_contents($theme . '/package.json', '{"name":"demo-theme"}');
+
+    try {
+        expect(FrontendPackageManager::workspaceRoot($theme))->toBe(str_replace('\\', '/', $root))
+            ->and(FrontendPackageManager::name($theme))->toBe('yarn')
+            ->and(FrontendPackageManager::installCommand($theme))->toBe(['install', '--frozen-lockfile']);
+    } finally {
+        @unlink($theme . '/package.json');
+        @rmdir($theme);
+        @rmdir($root . '/apps/com_demo/theme');
+        @rmdir($root . '/apps/com_demo');
+        @rmdir($root . '/apps');
+        @unlink($root . '/yarn.lock');
+        @unlink($root . '/package.json');
+        @rmdir($root);
+    }
+});

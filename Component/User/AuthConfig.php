@@ -148,6 +148,8 @@ class AuthConfig
             'source' => $resolved['source'],
         ];
 
+        $base = self::mergeSourceClientDefaults($base, (string) $package, $resolved['source']);
+
         if ($flag === null || $flag === true) {
             return $base;
         }
@@ -167,7 +169,38 @@ class AuthConfig
             return $allowed;
         }
 
-        return array_replace($base, $flag);
+        return array_replace_recursive($base, $flag);
+    }
+
+    /**
+     * When transport delegates auth to another app (`source !== package`),
+     * inherit associative `auth.client` settings from the provider app so
+     * consumer apps do not need to duplicate loginUrl/baseUrl/endpoints.
+     *
+     * @param array<string, mixed> $base
+     * @return array<string, mixed>
+     */
+    private static function mergeSourceClientDefaults(array $base, string $package, ?string $source): array
+    {
+        if ($source === null || $source === '' || $source === $package || !AppEngine::exists($source)) {
+            return $base;
+        }
+
+        $sourceClient = AppEngine::config($source)->get('auth.client');
+        if (!is_array($sourceClient) || array_is_list($sourceClient)) {
+            return $base;
+        }
+
+        $merged = array_replace_recursive($base, $sourceClient);
+
+        if (
+            !array_key_exists('strategy', $merged)
+            && (isset($merged['baseUrl']) || isset($merged['loginUrl']))
+        ) {
+            $merged['strategy'] = 'remote';
+        }
+
+        return $merged;
     }
 
     /**

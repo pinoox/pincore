@@ -396,16 +396,30 @@ class ThemeFrontend
     public function needsNpmInstall(): bool
     {
         $nodeModules = $this->themePath . '/node_modules';
+        $workspaceRoot = FrontendPackageManager::workspaceRoot($this->themePath);
+
         if (!is_dir($nodeModules)) {
-            return true;
+            if ($workspaceRoot === null || !is_dir($workspaceRoot . '/node_modules')) {
+                return true;
+            }
+
+            $nodeModules = $workspaceRoot . '/node_modules';
         }
 
         $stamp = $this->nodeModulesStamp($nodeModules);
+        $stampFiles = FrontendPackageManager::installStampFiles($this->themePath);
 
-        foreach (FrontendPackageManager::installStampFiles($this->themePath) as $file) {
+        foreach ($stampFiles as $file) {
             $path = $this->themePath . '/' . $file;
             if (is_file($path) && filemtime($path) > $stamp) {
                 return true;
+            }
+
+            if ($workspaceRoot !== null && $workspaceRoot !== $this->themePath) {
+                $workspaceFile = $workspaceRoot . '/' . $file;
+                if (is_file($workspaceFile) && filemtime($workspaceFile) > $stamp) {
+                    return true;
+                }
             }
         }
 

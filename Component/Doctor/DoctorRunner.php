@@ -6,7 +6,9 @@ namespace Pinoox\Component\Doctor;
 
 use Pinoox\Component\Database\DatabaseConnectionToolkit;
 use Pinoox\Component\Migration\MigrationToolkit;
+use Pinoox\Component\Package\AppDependency;
 use Pinoox\Component\Package\AppManifest;
+use Pinoox\Component\Transport\TransportConfig;
 use Pinoox\Portal\App\AppEngine;
 use Pinoox\Support\ProjectCli;
 use Pinoox\Support\SystemConfig;
@@ -47,6 +49,8 @@ final class DoctorRunner
 
         if (!$isPlatformScope) {
             $this->checkAppManifest($report, $package, $project);
+            $this->checkAppDependencies($report, $package);
+            $this->checkAppTransport($report, $package);
             $this->checkAppRoutesAndTheme($report, $package);
             $this->checkAppLang($report, $package);
             $this->checkPinkerCache($report, $platformRoot, $package);
@@ -67,6 +71,7 @@ final class DoctorRunner
             }
         } else {
             $this->checkInstalledApps($report);
+            $this->checkPlatformDependencyGraph($report);
         }
 
         return $report;
@@ -311,6 +316,229 @@ final class DoctorRunner
             detail: $count . ' app(s)',
             hint: $count > 0 ? null : 'Run ' . ProjectCli::format('app:create', SystemConfig::rootPath()),
         ));
+    }
+
+    private function checkPlatformDependencyGraph(DoctorReport $report): void
+    {
+        $packages = [];
+        foreach (AppEngine::all() as $pkg => $manager) {
+            if ($manager->exists()) {
+                $packages[] = (string) $pkg;
+            }
+        }
+
+        if ($packages === []) {
+            return;
+        }
+
+        $engine = AppEngine::___();
+        $missingDeps = [];
+        $brokenTransports = [];
+        $reserved = [TransportConfig::LOCAL, TransportConfig::PLATFORM, TransportConfig::HOST];
+
+        foreach ($packages as $pkg) {
+            $config = AppManifest::load($pkg);
+
+            foreach (AppDependency::inspect(AppDependency::fromAppConfig($config), $engine) as $dep) {
+                if (!$dep['satisfied'] && !$dep['optional']) {
+                    $missingDeps[] = $pkg . ' -> ' . $dep['package'];
+                }
+            }
+
+            $transport = $config['transport'] ?? null;
+            if (is_array($transport)) {
+                foreach ($transport as $key => $target) {
+                    if (!is_string($target) || trim($target) === '') {
+                        continue;
+                    }
+                    $target = trim($target);
+                    if (!in_array($target, $reserved, true) && !AppEngine::exists($target)) {
+                        $brokenTransports[] = $pkg . '.transport.' . $key . ' -> ' . $target;
+                    }
+                }
+            }
+        }
+
+        try {
+            AppDependency::sortForInstall($packages, $engine);
+            $cycleError = null;
+        } catch (\Throwable $e) {
+            $cycleError = $e->getMessage();
+        }
+
+        $report->add(new CheckItem(
+            group: 'Platform',
+            id: 'app_dependency_graph',
+            label: 'App dependency graph',
+            status: ($cycleError === null && $missingDeps === []) ? CheckStatus::Pass : CheckStatus::Fail,
+            detail: $cycleError ?? ($missingDeps === [] ? 'No missing or circular dependencies' : 'Unsatisfied: ' . implode(', ', $missingDeps)),
+            hint: ($cycleError === null && $missingDeps === [])
+                ? null
+                : 'Run ' . ProjectCli::format('app:deps', SystemConfig::rootPath()) . ' to inspect the dependency graph',
+        ));
+
+        if ($brokenTransports !== []) {
+            $report->add(new CheckItem(
+                group: 'Platform',
+                id: 'app_transport_links',
+                label: 'App transport links',
+                status: CheckStatus::Fail,
+                detail: 'Missing target(s): ' . implode(', ', $brokenTransports),
+                hint: 'Install missing target app(s) or fix transport scopes in app.php',
+            ));
+        }
+    }
+
+    private function checkAppDependencies(DoctorReport $report, string $package): void
+    {
+        if (!AppEngine::exists($package)) {
+            return;
+        }
+
+        $config = AppManifest::load($package);
+        $rules = AppDependency::fromAppConfig($config);
+
+        if ($rules === []) {
+            return;
+        }
+
+        $inspected = AppDependency::inspect($rules, AppEngine::___());
+        $missingRequired = [];
+        $missingOptional = [];
+
+        foreach ($inspected as $dep) {
+            if ($dep['satisfied']) {
+                continue;
+            }
+
+            $label = $dep['package'] . ($dep['min_code'] !== null ? ' (>=' . $dep['min_code'] . ')' : '');
+            if ($dep['optional']) {
+                $missingOptional[] = $label;
+            } else {
+                $missingRequired[] = $label;
+            }
+        }
+
+        if ($missingRequired !== []) {
+            $report->add(new CheckItem(
+                group: 'App',
+                id: 'app_depends',
+                label: 'App dependencies',
+                status: CheckStatus::Fail,
+                detail: 'Missing required: ' . implode(', ', $missingRequired),
+                hint: 'Install required app(s) or inspect via ' . ProjectCli::format('app:deps ' . $package, SystemConfig::rootPath()),
+            ));
+
+            return;
+        }
+
+        if ($missingOptional !== []) {
+            $report->add(new CheckItem(
+                group: 'App',
+                id: 'app_depends',
+                label: 'App dependencies',
+                status: CheckStatus::Warn,
+                detail: 'Missing optional: ' . implode(', ', $missingOptional),
+                hint: null,
+            ));
+
+            return;
+        }
+
+        $report->add(new CheckItem(
+            group: 'App',
+            id: 'app_depends',
+            label: 'App dependencies',
+            status: CheckStatus::Pass,
+            detail: count($inspected) . ' dependency(s) satisfied',
+        ));
+    }
+
+    private function checkAppTransport(DoctorReport $report, string $package): void
+    {
+        if (!AppEngine::exists($package)) {
+            return;
+        }
+
+        $config = AppManifest::load($package);
+        $transport = $config['transport'] ?? null;
+        $reserved = [TransportConfig::LOCAL, TransportConfig::PLATFORM, TransportConfig::HOST];
+
+        if (is_array($transport)) {
+            $missing = [];
+            $linked = [];
+
+            foreach ($transport as $key => $target) {
+                if (!is_string($key) || !is_string($target) || trim($target) === '') {
+                    continue;
+                }
+
+                $target = trim($target);
+                if (in_array($target, $reserved, true)) {
+                    $linked[] = $key . ' -> ' . $target;
+                    continue;
+                }
+
+                if (AppEngine::exists($target)) {
+                    $linked[] = $key . ' -> ' . $target;
+                } else {
+                    $missing[] = $key . ' -> ' . $target;
+                }
+            }
+
+            if ($missing !== []) {
+                $report->add(new CheckItem(
+                    group: 'App',
+                    id: 'app_transport',
+                    label: 'Transport targets',
+                    status: CheckStatus::Fail,
+                    detail: 'Missing target(s): ' . implode(', ', $missing),
+                    hint: 'Install the target app or update transport in app.php',
+                ));
+            } elseif ($linked !== []) {
+                $report->add(new CheckItem(
+                    group: 'App',
+                    id: 'app_transport',
+                    label: 'Transport targets',
+                    status: CheckStatus::Pass,
+                    detail: implode(', ', $linked),
+                ));
+            }
+        }
+
+        $client = $config['auth']['client'] ?? null;
+        if (is_array($client) && !array_is_list($client)) {
+            $baseUrl = isset($client['baseUrl']) && is_string($client['baseUrl']) ? trim($client['baseUrl']) : '';
+            $endpoints = $client['endpoints'] ?? null;
+
+            if ($baseUrl !== '' && is_array($endpoints)) {
+                $badEndpoints = [];
+                foreach ($endpoints as $name => $path) {
+                    if (!is_string($path) || $path === '') {
+                        continue;
+                    }
+
+                    if (
+                        str_starts_with($path, '/')
+                        && !str_starts_with($path, '//')
+                        && !str_starts_with($path, $baseUrl)
+                    ) {
+                        $badEndpoints[] = $name . '=' . $path;
+                    }
+                }
+
+                if ($badEndpoints !== []) {
+                    $report->add(new CheckItem(
+                        group: 'App',
+                        id: 'auth_client_endpoints',
+                        label: 'Auth client endpoints',
+                        status: CheckStatus::Warn,
+                        detail: 'Leading "/" with baseUrl: ' . implode(', ', $badEndpoints),
+                        hint: 'Use relative endpoint paths (without leading "/") when auth.client.baseUrl is set',
+                    ));
+                }
+            }
+        }
     }
 
     private function checkAppManifest(DoctorReport $report, string $package, DoctorProject $project): void
