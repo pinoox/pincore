@@ -177,15 +177,11 @@ final class ServerPort
             return false;
         }
 
-        $checkHost = self::checkHost($host);
-        $connection = @fsockopen($checkHost, $port, $errno, $errstr, 0.2);
-
-        if (is_resource($connection)) {
-            fclose($connection);
-
+        if (self::isWindowsExcluded($port)) {
             return false;
         }
 
+        $checkHost = self::checkHost($host);
         $errno = 0;
         $errstr = '';
         $socket = @stream_socket_server(
@@ -200,7 +196,50 @@ final class ServerPort
 
         fclose($socket);
 
+        // Quick non-blocking connect probe to catch dual-stack/wildcard listeners
+        if (self::isAcceptingConnections($checkHost, $port)) {
+            return false;
+        }
+
         return true;
+    }
+
+    /**
+     * Fast non-blocking TCP connect check (avoids Windows synchronous fsockopen 1-2s stalls).
+     */
+    public static function isAcceptingConnections(string $host, int $port, int $timeoutMs = 60): bool
+    {
+        $errno = 0;
+        $errstr = '';
+        $client = @stream_socket_client(
+            sprintf('tcp://%s:%d', self::checkHost($host), $port),
+            $errno,
+            $errstr,
+            max(0.05, $timeoutMs / 1000),
+            STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT,
+        );
+
+        if (!is_resource($client)) {
+            return false;
+        }
+
+        stream_set_blocking($client, false);
+        $read = null;
+        $write = [$client];
+        $except = [$client];
+        $sec = intdiv($timeoutMs, 1000);
+        $usec = ($timeoutMs % 1000) * 1000;
+        $ready = @stream_select($read, $write, $except, $sec, $usec);
+
+        $connected = false;
+        if ($ready !== false && $ready > 0 && !empty($write) && empty($except)) {
+            // Confirm socket actually connected (peer name exists on connected TCP sockets)
+            $connected = @stream_socket_get_name($client, true) !== false;
+        }
+
+        fclose($client);
+
+        return $connected;
     }
 
     /**

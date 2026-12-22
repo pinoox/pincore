@@ -33,9 +33,6 @@ final class FrontendDevPresenter
             $sessions,
         )));
         $multipleApps = count($uniquePackages) > 1;
-        $modeLabel = $platformServe && $multipleApps
-            ? 'Platform router'
-            : ($uniquePackages[0] ?? 'app');
         $contextNames = $multipleStacks
             ? array_values(array_filter(
                 array_map(static fn (array $target): string => (string) ($target['context'] ?? ''), $stackTargets),
@@ -43,46 +40,34 @@ final class FrontendDevPresenter
             ))
             : [];
         $appUrls = self::appUrlsByPackage($sessions, $withServe, $serveBinding);
+        $modeTag = $platformServe ? 'multi-app gateway' : 'single app';
 
         $io->writeln('');
-        $io->title('Frontend development');
-
-        $summary = [
-            'Mode' => $platformServe ? 'Multi-app (platform)' : 'Single app',
-            'Package' => $multipleApps ? implode(', ', $uniquePackages) : $modeLabel,
-        ];
-
-        if ($withServe && !$multipleApps) {
-            $summary['PHP URL'] = $appUrls[$uniquePackages[0]] ?? rtrim($primary->phpOrigin(), '/');
-        }
+        $io->writeln(sprintf(
+            '  <bg=cyan;fg=black;options=bold> PINOOX DEV </>  <fg=white;options=bold>Frontend development</> <fg=gray>- %s</>',
+            $modeTag,
+        ));
+        $io->writeln('');
 
         if ($multipleStacks) {
-            $summary['Vite'] = count($sessions) . ' dev servers';
+            $io->writeln(sprintf('  <fg=gray>Vite      </>  <fg=magenta>%d dev servers</>', count($sessions)));
         } else {
-            $summary['Vite port'] = $sessions[0]->viteDevPortLabel();
+            $io->writeln(sprintf('  <fg=gray>Vite port </>  <fg=magenta>%s</> <fg=gray>(internal HMR)</>', $sessions[0]->viteDevPortLabel()));
         }
 
         if ($contextNames !== []) {
-            $summary['Contexts'] = implode(', ', $contextNames);
+            $io->writeln(sprintf('  <fg=gray>Contexts  </>  <fg=white>%s</>', implode(', ', $contextNames)));
         }
-
-        $io->definitionList(...array_map(
-            static fn (string $label, string $value): array => [$label => $value],
-            array_keys($summary),
-            array_values($summary),
-        ));
 
         if ($withServe && $network) {
             $lan = FrontendDevSession::detectLanIp();
-
             if ($lan !== null) {
-                $io->writeln('  <fg=gray>LAN</>  http://' . $lan . ':' . $primary->servePort);
+                $io->writeln(sprintf('  <fg=gray>LAN       </>  <fg=cyan>http://%s:%d</>', $lan, $primary->servePort));
             }
         }
 
         if ($multipleStacks) {
             $rows = [];
-
             foreach ($sessions as $index => $session) {
                 $context = trim((string) ($stackTargets[$index]['context'] ?? ''));
                 $themeFolder = trim((string) ($stackTargets[$index]['theme'] ?? ''));
@@ -91,33 +76,29 @@ final class FrontendDevPresenter
                     : ThemeFrontendDevTarget::stackLabel($session->package, null);
 
                 $rows[] = [
-                    $label,
-                    $themeFolder !== '' ? $themeFolder : '—',
-                    $session->viteDevPortLabel(),
+                    '<fg=white;options=bold>' . $label . '</>',
+                    '<fg=gray>' . ($themeFolder !== '' ? $themeFolder : '-') . '</>',
+                    '<fg=magenta>:' . $session->viteDevPortLabel() . '</>',
                 ];
             }
 
-            $io->section('Vite stacks');
+            $io->writeln('');
+            $io->writeln('  <fg=cyan;options=bold>Vite stacks</>');
             $io->table(['Context', 'Theme', 'Vite port'], $rows);
         }
 
         if ($withServe) {
             if ($multipleApps) {
                 $rows = [];
-
                 foreach ($uniquePackages as $package) {
                     $rows[] = [
-                        $package,
-                        $appUrls[$package] ?? rtrim($primary->phpOrigin(), '/'),
+                        '<fg=white;options=bold>' . $package . '</>',
+                        '<fg=cyan>' . ($appUrls[$package] ?? rtrim($primary->phpOrigin(), '/')) . '</>',
                     ];
                 }
 
-                $io->section('Open in browser');
+                $io->writeln('  <fg=cyan;options=bold>Open in browser</>');
                 $io->table(['App', 'URL'], $rows);
-
-                if ($multipleStacks) {
-                    $io->writeln('  <fg=gray>HMR follows the route theme for each app</>');
-                }
             } else {
                 $url = $appUrls[$uniquePackages[0]] ?? rtrim($primary->phpOrigin(), '/');
                 $hint = $multipleStacks
@@ -128,7 +109,6 @@ final class FrontendDevPresenter
         }
 
         $io->writeln('  <fg=gray>Vite ports are internal — do not open them in the browser</>');
-        $io->writeln('  <fg=gray>Stop</>   Ctrl+C');
         $io->writeln('');
     }
 

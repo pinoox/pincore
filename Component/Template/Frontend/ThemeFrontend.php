@@ -393,6 +393,17 @@ class ThemeFrontend
         return is_file($this->manifestPath());
     }
 
+    public function hasInstalledDependencies(): bool
+    {
+        if (is_dir($this->themePath . '/node_modules')) {
+            return true;
+        }
+
+        $workspaceRoot = FrontendPackageManager::workspaceRoot($this->themePath);
+
+        return $workspaceRoot !== null && is_dir($workspaceRoot . '/node_modules');
+    }
+
     public function needsNpmInstall(): bool
     {
         $nodeModules = $this->themePath . '/node_modules';
