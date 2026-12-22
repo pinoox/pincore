@@ -14,6 +14,7 @@ use Pinoox\Component\Template\Frontend\FrontendDevPresenter;
 use Pinoox\Component\Template\Frontend\FrontendDevSession;
 use Pinoox\Component\Template\Frontend\FrontendDevStack;
 use Pinoox\Component\Template\Frontend\FrontendDevSync;
+use Pinoox\Component\Template\Frontend\FrontendPackageManager;
 use Pinoox\Component\Template\Frontend\ThemeFrontend;
 use Pinoox\Component\Template\Frontend\ThemeFrontendDevTarget;
 use Pinoox\Component\Template\Frontend\ThemeFrontendPaths;
@@ -1432,14 +1433,21 @@ FOOTER
         }
 
         if ($missingDeps !== []) {
+            $ascii = in_array(strtolower(trim((string) getenv('PINOOX_CLI_ASCII'))), ['1', 'true', 'yes', 'on'], true);
+            $arrow = $ascii ? '>' : '▸';
+            $errIcon = $ascii ? 'ERR' : '✗';
+            $dot = $ascii ? '-' : '·';
+
             if ($installRequested) {
                 $io->writeln('');
                 foreach ($missingDeps as $item) {
                     $pm = FrontendPackageManager::name($item['themePath']);
                     $io->writeln(sprintf(
-                        '  <fg=cyan>▸</> Installing frontend dependencies for <fg=white;options=bold>%s</> <fg=gray>(theme/%s · %s)</>...',
+                        '  <fg=cyan>%s</> Installing frontend dependencies for <fg=white;options=bold>%s</> <fg=gray>(theme/%s %s %s)</>...',
+                        $arrow,
                         $item['package'],
                         $item['theme'],
+                        $dot,
                         $pm,
                     ));
                     $installCode = $item['frontend']->install();
@@ -1458,14 +1466,15 @@ FOOTER
             } else {
                 $io->writeln('');
                 $io->writeln(sprintf(
-                    '  <fg=red;options=bold>✗ Missing frontend dependencies (node_modules)</> for <fg=yellow>%d app(s)</>:',
+                    '  <fg=red;options=bold>%s Missing frontend dependencies (node_modules)</> for <fg=yellow>%d app(s)</>:',
+                    $errIcon,
                     count($missingDeps),
                 ));
                 $missingPackages = [];
                 foreach ($missingDeps as $item) {
                     $missingPackages[] = $item['package'];
                     $io->writeln(sprintf(
-                        '    <fg=red>•</> <fg=white;options=bold>%s</> <fg=gray>(theme/%s)</>',
+                        '    <fg=red>-</> <fg=white;options=bold>%s</> <fg=gray>(theme/%s)</>',
                         $item['package'],
                         $item['theme'],
                     ));
@@ -1473,8 +1482,8 @@ FOOTER
                 $appsCsv = implode(',', array_values(array_unique($missingPackages)));
                 $io->writeln('');
                 $io->writeln('  <fg=cyan;options=bold>Fix:</>');
-                $io->writeln(sprintf('    <fg=green>▸</> Re-run with <fg=yellow>--install</> to install automatically'));
-                $io->writeln(sprintf('    <fg=green>▸</> Or run: <info>%s</info>', $this->cliFormat('fe install --apps=' . $appsCsv)));
+                $io->writeln(sprintf('    <fg=green>%s</> Re-run with <fg=yellow>--install</> to install automatically', $arrow));
+                $io->writeln(sprintf('    <fg=green>%s</> Or run: <info>%s</info>', $arrow, $this->cliFormat('fe install --apps=' . $appsCsv)));
                 $io->writeln('');
 
                 return Command::FAILURE;
