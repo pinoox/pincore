@@ -53,6 +53,9 @@ Runs new migration files from database/migrations/.
 Examples:
   php pinoox migrate
   php pinoox migrate com_my_shop
+  php pinoox migrate all
+  php pinoox migrate --all
+  php pinoox migrate --apps=com_app_a,com_app_b
   php pinoox migrate --status
   php pinoox migrate --reset
   php pinoox migrate --fresh
@@ -64,7 +67,10 @@ Related:
   php pinoox migrate:fresh
 HELP
             )
-            ->addArgument('package', InputArgument::OPTIONAL, 'App package or platform. Leave empty to pick from the list.')
+            ->addArgument('package', InputArgument::OPTIONAL, 'App package, platform, or all. Leave empty to pick from the list.')
+            ->addOption('all', null, InputOption::VALUE_NONE, 'Run migrations for platform and all installed apps in dependency order')
+            ->addOption('apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated list of packages to migrate in dependency order')
+            ->addOption('continue-on-error', null, InputOption::VALUE_NONE, 'Continue migrating remaining packages when one fails (multi-package mode)')
             ->addOption('ignore-fk', 'f', InputOption::VALUE_NONE, 'Disable foreign key checks during migration')
             ->addOption('dbconfig', null, InputOption::VALUE_NONE, 'Print the active database connection settings')
             ->addOption('devdb', null, InputOption::VALUE_NONE, 'Run migrations using Pinoox DevDB in local development')
@@ -113,8 +119,97 @@ HELP
             return Command::SUCCESS;
         }
 
-        $package = $this->resolvePackage($input, $output, $io);
-        $this->printHeader($io, $package);
+        $continueOnError = (bool) $input->getOption('continue-on-error');
+
+        try {
+            $packages = $this->resolveMigrationPackages(
+                $input,
+                $output,
+                $io,
+                reverseOrder: (bool) $reset,
+                strictCycles: !$showStatus,
+            );
+        } catch (\Throwable $e) {
+            $io->error($e->getMessage());
+            return Command::FAILURE;
+        }
+
+        if (count($packages) === 1) {
+            return $this->executeForPackage(
+                package: $packages[0],
+                input: $input,
+                io: $io,
+                ignoreFk: (bool) $ignoreFk,
+                showStatus: (bool) $showStatus,
+                reset: (bool) $reset,
+                fresh: (bool) $fresh,
+                refresh: (bool) $refresh,
+                force: (bool) $force,
+            );
+        }
+
+        $io->title('Pinoox Migration (Multi-App)');
+        $io->definitionList(
+            ['Order' => implode(' -> ', $packages)],
+            ['Count' => (string) count($packages)],
+        );
+
+        $summaryRows = [];
+        $failures = 0;
+
+        foreach ($packages as $pkg) {
+            $io->section('Package: ' . $pkg);
+            $code = $this->executeForPackage(
+                package: $pkg,
+                input: $input,
+                io: $io,
+                ignoreFk: (bool) $ignoreFk,
+                showStatus: (bool) $showStatus,
+                reset: (bool) $reset,
+                fresh: (bool) $fresh,
+                refresh: (bool) $refresh,
+                force: (bool) $force,
+                printTitle: false,
+            );
+
+            $ok = $code === Command::SUCCESS;
+            $summaryRows[] = [$pkg, $ok ? 'OK' : 'FAILED'];
+
+            if (!$ok) {
+                $failures++;
+                if (!$continueOnError) {
+                    break;
+                }
+            }
+        }
+
+        $io->section('Multi-App Migration Summary');
+        $io->table(['Package', 'Result'], $summaryRows);
+
+        if ($failures > 0) {
+            $io->error(sprintf('%d package(s) failed.', $failures));
+
+            return Command::FAILURE;
+        }
+
+        $io->success(sprintf('Completed migrations across %d package(s).', count($summaryRows)));
+
+        return Command::SUCCESS;
+    }
+
+    private function executeForPackage(
+        string $package,
+        InputInterface $input,
+        SymfonyStyle $io,
+        bool $ignoreFk,
+        bool $showStatus,
+        bool $reset,
+        bool $fresh,
+        bool $refresh,
+        bool $force,
+        bool $printTitle = true,
+    ): int {
+        $this->printHeader($io, $package, $printTitle);
 
         if (DatabaseConfig::requestedConnectionName() === 'auto' && DatabaseConfig::isDevDb()) {
             $io->warning('Database not available. Using Pinoox DevDB for local development.');
@@ -179,9 +274,11 @@ HELP
         }
     }
 
-    private function printHeader(SymfonyStyle $io, string $package): void
+    private function printHeader(SymfonyStyle $io, string $package, bool $printTitle = true): void
     {
-        $io->title('Pinoox Migration');
+        if ($printTitle) {
+            $io->title('Pinoox Migration');
+        }
 
         $connectionName = DB::connectionNameForPackage($package);
         $connection = DB::getConnection($connectionName);

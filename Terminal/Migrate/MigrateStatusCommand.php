@@ -20,6 +20,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
@@ -40,20 +41,65 @@ class MigrateStatusCommand extends Terminal
     protected function configure(): void
     {
         $this
-            ->setHelp('Example: php pinoox migrate:status com_my_shop')
-            ->addArgument('package', InputArgument::OPTIONAL, 'App package or platform. Leave empty to pick from the list.');
+            ->setHelp("Examples:\n  php pinoox migrate:status com_my_shop\n  php pinoox migrate:status all\n  php pinoox migrate:status --all\n  php pinoox migrate:status --apps=com_app_a,com_app_b")
+            ->addArgument('package', InputArgument::OPTIONAL, 'App package, platform, or all. Leave empty to pick from the list.')
+            ->addOption('all', null, InputOption::VALUE_NONE, 'Show migration status for platform and all installed apps')
+            ->addOption('apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated list of packages to inspect');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         parent::execute($input, $output);
 
-        $this->package = $this->resolvePackage($input, $output, new SymfonyStyle($input, $output));
+        $io = new SymfonyStyle($input, $output);
 
-        $this->init();
-        $this->status();
+        try {
+            $packages = $this->resolveMigrationPackages($input, $output, $io, strictCycles: false);
+        } catch (\Throwable $e) {
+            $io->error($e->getMessage());
+            return Command::FAILURE;
+        }
 
-        return Command::SUCCESS;
+        if (count($packages) === 1) {
+            $this->package = $packages[0];
+            $this->init();
+            $this->status();
+
+            return Command::SUCCESS;
+        }
+
+        $allRows = [];
+        $hasErrors = false;
+
+        foreach ($packages as $pkg) {
+            $toolkit = new MigrationToolkit();
+            $toolkit->package($pkg)->action('status')->load();
+
+            if (!$toolkit->isSuccess()) {
+                $hasErrors = true;
+                $io->warning(sprintf('%s: %s', $pkg, implode('; ', $toolkit->getErrors())));
+                continue;
+            }
+
+            $migrations = $toolkit->getMigrations();
+            if (empty($migrations)) {
+                continue;
+            }
+
+            $this->package = $pkg;
+            $allRows = array_merge($allRows, $this->getRows($migrations));
+        }
+
+        if ($allRows === []) {
+            $io->success('There are no migrations across the selected packages.');
+
+            return $hasErrors ? Command::FAILURE : Command::SUCCESS;
+        }
+
+        $io->title('Migration status (' . count($packages) . ' packages)');
+        $io->table(['App', 'Migration', 'Batch', 'Status', 'Created at'], $allRows);
+
+        return $hasErrors ? Command::FAILURE : Command::SUCCESS;
     }
 
     private function init()

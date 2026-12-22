@@ -232,18 +232,32 @@ trait KeepsShortTableAliases
         $table = $this->wrapTable($query->from);
         $where = $this->compileWheres($query);
 
-        if (!isset($query->joins) && preg_match('/\s+as\s+((?:`[^`]+`)|(?:\S+))$/i', $table, $m)) {
-            $sql = trim("delete {$m[1]} from {$table} {$where}");
+        if (
+            !isset($query->joins)
+            && preg_match('/^((?:`[^`]+`)|(?:\S+))\s+as\s+((?:`[^`]+`)|(?:\S+))$/i', $table, $m)
+        ) {
+            $physical = $m[1];
+            $alias = $m[2];
 
-            if (!empty($query->orders)) {
-                $sql .= ' ' . $this->compileOrders($query, $query->orders);
+            // MySQL multi-table DELETE (`DELETE alias FROM tbl AS alias`) forbids ORDER BY / LIMIT.
+            // Switch to single-table DELETE without alias and rewrite logical qualifiers to physical.
+            if (!empty($query->orders) || isset($query->limit)) {
+                $rewrittenWhere = str_replace($alias . '.', $physical . '.', $where);
+                $sql = trim("delete from {$physical} {$rewrittenWhere}");
+
+                if (!empty($query->orders)) {
+                    $orders = str_replace($alias . '.', $physical . '.', $this->compileOrders($query, $query->orders));
+                    $sql .= ' ' . $orders;
+                }
+
+                if (isset($query->limit)) {
+                    $sql .= ' ' . $this->compileLimit($query, $query->limit);
+                }
+
+                return $sql;
             }
 
-            if (isset($query->limit)) {
-                $sql .= ' ' . $this->compileLimit($query, $query->limit);
-            }
-
-            return $sql;
+            return trim("delete {$alias} from {$table} {$where}");
         }
 
         return (string) parent::compileDelete($query);
@@ -251,6 +265,10 @@ trait KeepsShortTableAliases
 
     protected function usesMysqlDeleteAliasForm(): bool
     {
+        if ($this instanceof \Illuminate\Database\Query\Grammars\MySqlGrammar) {
+            return true;
+        }
+
         $driver = $this->connection?->getDriverName();
 
         return in_array($driver, ['mysql', 'mariadb'], true);

@@ -2,6 +2,7 @@
 
 namespace Pinoox\Terminal\Theme;
 
+use Pinoox\Component\Package\AppDependency;
 use Pinoox\Component\Package\AppManifest;
 use Pinoox\Component\Package\PackageName;
 use Pinoox\Component\Server\HostsFileMapper;
@@ -159,7 +160,9 @@ FOOTER
             ->addOption('install', null, InputOption::VALUE_NONE, 'Run npm install alongside the command (or force reinstall with the install action)')
             ->addOption('no-install', null, InputOption::VALUE_NONE, 'Skip npm install (default for build/dev/run)')
             ->addOption('no-serve', null, InputOption::VALUE_NONE, 'Do not start ' . ProjectCli::platformFormat('serve') . ' alongside dev')
-            ->addOption('apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated package names for dev:apps (e.g. com_pinoox_manager,com_pinoox_welcome)')
+            ->addOption('apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated package names for dev:apps, build, or install (e.g. com_pinoox_manager,com_pinoox_welcome)')
+            ->addOption('all', null, InputOption::VALUE_NONE, 'Run build, install, or dev:apps across all apps with frontend themes')
+            ->addOption('continue-on-error', null, InputOption::VALUE_NONE, 'Continue remaining apps when one fails (multi-app build/install)')
             ->addOption('serve-app', null, InputOption::VALUE_REQUIRED, 'App binding for the dev server (defaults to the resolved package; use "platform" for full router)')
             ->addOption('serve-host', null, InputOption::VALUE_REQUIRED, 'Host for ' . ProjectCli::platformFormat('serve') . ' (default from SERVER_HOST or 127.0.0.1)')
             ->addOption('serve-port', null, InputOption::VALUE_REQUIRED, 'Port for ' . ProjectCli::platformFormat('serve') . ' (default from SERVER_PORT or 8000)')
@@ -210,6 +213,16 @@ FOOTER
         if ($action === 'dev:apps') {
             try {
                 return $this->runDevApps($io, $input, $output, $target);
+            } catch (\Throwable $e) {
+                $io->error($e->getMessage());
+
+                return Command::FAILURE;
+            }
+        }
+
+        if ($this->isBatchFeAction($action) && $this->wantsMultiAppFeAction($input, $target)) {
+            try {
+                return $this->runMultiAppFeAction($io, $output, $input, $action, $target);
             } catch (\Throwable $e) {
                 $io->error($e->getMessage());
 
@@ -937,6 +950,128 @@ FOOTER
         return ThemeFrontendDevTarget::installBuildTargetsForPackage($package);
     }
 
+    private function wantsMultiAppFeAction(InputInterface $input, string $target): bool
+    {
+        if ((bool) $input->getOption('all')) {
+            return true;
+        }
+
+        if (trim((string) $input->getOption('apps')) !== '') {
+            return true;
+        }
+
+        return strtolower(trim($target)) === 'all' || str_contains($target, ',');
+    }
+
+    private function runMultiAppFeAction(
+        SymfonyStyle $io,
+        OutputInterface $output,
+        InputInterface $input,
+        string $action,
+        string $targetList,
+    ): int {
+        $installMode = $this->resolveInstallMode($input, $action);
+        $continueOnError = (bool) $input->getOption('continue-on-error');
+        $themeOption = $this->readThemeInput($input);
+        $appsOption = trim((string) $input->getOption('apps'));
+
+        if ((bool) $input->getOption('all') || strtolower($appsOption) === 'all' || strtolower(trim($targetList)) === 'all') {
+            $packages = array_keys($this->frontendPackageCandidates());
+        } elseif ($appsOption !== '') {
+            $packages = $this->resolveDevAppsPackageList($this->parsePackageList($appsOption));
+        } else {
+            $packages = $this->resolveDevAppsPackageList($this->parsePackageList($targetList));
+        }
+
+        if ($packages === []) {
+            $io->warning('No apps with frontend themes were found.');
+
+            return Command::SUCCESS;
+        }
+
+        try {
+            $packages = AppDependency::sortForInstall($packages, AppEngine::___());
+        } catch (\Throwable) {
+            sort($packages);
+        }
+
+        $targets = [];
+        foreach ($packages as $pkg) {
+            if ($themeOption !== '' && !ThemeFrontendDevTarget::isAllContexts($themeOption)) {
+                $resolved = ThemeFrontendDevTarget::resolve($pkg, $themeOption);
+                $targets[] = [
+                    'package' => $pkg,
+                    'theme' => $resolved['theme'],
+                    'context' => $resolved['context'],
+                ];
+                continue;
+            }
+
+            foreach ($this->installBuildTargets($pkg) as $t) {
+                $targets[] = $t;
+            }
+        }
+
+        if ($targets === []) {
+            $io->warning('No npm targets (package.json) were found across the selected apps.');
+
+            return Command::SUCCESS;
+        }
+
+        $total = count($targets);
+        $io->title(sprintf('Frontend %s (%d app target(s))', $action, $total));
+
+        $summaryRows = [];
+        $failed = 0;
+
+        foreach ($targets as $index => $target) {
+            $step = $index + 1;
+            $pkg = $target['package'];
+            $theme = $target['theme'];
+            $context = $target['context'] ?? null;
+            $label = $pkg . ' · theme/' . $theme . ($context ? " ({$context})" : '');
+
+            $io->writeln(sprintf(
+                '  <fg=cyan;options=bold>[%d/%d]</> <fg=white;options=bold>%s</>',
+                $step,
+                $total,
+                $label,
+            ));
+
+            $frontend = ThemeFrontend::forPackageAndTheme($pkg, $theme, $context);
+            $frontend->setOutputWriter(static fn (string $buffer) => $output->write($buffer));
+
+            $code = match ($action) {
+                'install' => $this->runInstall($io, $frontend, $installMode),
+                'build' => $this->runBuild($io, $frontend, $installMode),
+                default => Command::FAILURE,
+            };
+
+            $ok = $code === Command::SUCCESS;
+            $summaryRows[] = [$pkg, $theme . ($context ? " ({$context})" : ''), $ok ? 'OK' : 'FAILED'];
+
+            if (!$ok) {
+                $failed++;
+                if (!$continueOnError) {
+                    break;
+                }
+            }
+        }
+
+        $io->section('Multi-App Frontend Summary');
+        $io->table(['Package', 'Theme', 'Result'], $summaryRows);
+
+        if ($failed > 0) {
+            $io->error(sprintf('%d of %d target(s) failed.', $failed, count($summaryRows)));
+
+            return Command::FAILURE;
+        }
+
+        $io->success(sprintf('All %d target(s) %s successfully.', count($summaryRows), $action === 'install' ? 'installed' : 'built'));
+
+        return Command::SUCCESS;
+    }
+
     private function runBatchFeAction(
         SymfonyStyle $io,
         OutputInterface $output,
@@ -1341,6 +1476,10 @@ FOOTER
         string $targetList = '',
     ): array {
         $appsOption = trim((string) $input->getOption('apps'));
+
+        if ((bool) $input->getOption('all') || strtolower($appsOption) === 'all' || strtolower(trim($targetList)) === 'all') {
+            return ThemeFrontend::packagesWithViteDev();
+        }
 
         if ($appsOption !== '') {
             if (strtolower($appsOption) === self::VITE_HMR_AUTO) {

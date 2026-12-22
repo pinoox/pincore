@@ -26,6 +26,8 @@ class FeInstallCommand extends Terminal
                 [
                     'fe:install',
                     'fe:install com_pinoox_manager',
+                    'fe:install --all',
+                    'fe:install --apps=com_app_a,com_app_b',
                     'fe:install --theme=spark',
                     'fe:install --theme=panel',
                     'fe:install --theme=all',
@@ -33,8 +35,11 @@ class FeInstallCommand extends Terminal
                 ],
                 'Leave target and --theme empty to pick interactively.',
             ))
-            ->addArgument('target', InputArgument::OPTIONAL, 'App package or theme folder (interactive when omitted)')
+            ->addArgument('target', InputArgument::OPTIONAL, 'App package, theme folder, or all (interactive when omitted)')
             ->addOption('theme', 't', InputOption::VALUE_REQUIRED, 'Theme folder, context (site, panel, …), or all')
+            ->addOption('apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated app packages to install in dependency order')
+            ->addOption('all', null, InputOption::VALUE_NONE, 'Install frontend dependencies for all apps with package.json')
+            ->addOption('continue-on-error', null, InputOption::VALUE_NONE, 'Continue installing remaining apps when one fails')
             ->addOption('install', null, InputOption::VALUE_NONE, 'Force npm install even when up to date')
             ->addOption('no-install', null, InputOption::VALUE_NONE, 'Skip npm install');
     }
@@ -46,7 +51,7 @@ class FeInstallCommand extends Terminal
         $io = new SymfonyStyle($input, $output);
         $target = trim((string) $input->getArgument('target'));
 
-        if ($target === '' && !$input->getOption('theme')) {
+        if ($target === '' && !$input->getOption('theme') && !$input->getOption('all') && !$input->getOption('apps')) {
             $io->title('Frontend install');
             $io->writeln('Pick an app theme or install every theme with package.json…');
         }
@@ -64,6 +69,9 @@ class FeInstallCommand extends Terminal
             'target' => $target !== '' ? $target : null,
             'action' => 'install',
             '--theme' => $input->getOption('theme'),
+            '--apps' => $input->getOption('apps'),
+            '--all' => $input->getOption('all') ? true : null,
+            '--continue-on-error' => $input->getOption('continue-on-error') ? true : null,
             '--install' => $input->getOption('install') ? true : null,
             '--no-install' => $input->getOption('no-install') ? true : null,
         ], static fn ($value) => $value !== null && $value !== false && $value !== '');

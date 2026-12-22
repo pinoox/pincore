@@ -26,6 +26,8 @@ class FeBuildCommand extends Terminal
                 [
                     'fe:build',
                     'fe:build com_pinoox_manager',
+                    'fe:build --all',
+                    'fe:build --apps=com_app_a,com_app_b',
                     'fe:build --theme=spark',
                     'fe:build --theme=panel',
                     'fe:build --theme=all',
@@ -33,8 +35,11 @@ class FeBuildCommand extends Terminal
                 ],
                 'Leave target and --theme empty to pick interactively.',
             ))
-            ->addArgument('target', InputArgument::OPTIONAL, 'App package or theme folder (interactive when omitted)')
+            ->addArgument('target', InputArgument::OPTIONAL, 'App package, theme folder, or all (interactive when omitted)')
             ->addOption('theme', 't', InputOption::VALUE_REQUIRED, 'Theme folder, context (site, panel, …), or all')
+            ->addOption('apps', null, InputOption::VALUE_REQUIRED, 'Comma-separated app packages to build in dependency order')
+            ->addOption('all', null, InputOption::VALUE_NONE, 'Build frontend assets for all apps with package.json')
+            ->addOption('continue-on-error', null, InputOption::VALUE_NONE, 'Continue building remaining apps when one fails')
             ->addOption('install', null, InputOption::VALUE_NONE, 'Run npm install before build when needed')
             ->addOption('no-install', null, InputOption::VALUE_NONE, 'Skip npm install');
     }
@@ -46,7 +51,7 @@ class FeBuildCommand extends Terminal
         $io = new SymfonyStyle($input, $output);
         $target = trim((string) $input->getArgument('target'));
 
-        if ($target === '' && !$input->getOption('theme')) {
+        if ($target === '' && !$input->getOption('theme') && !$input->getOption('all') && !$input->getOption('apps')) {
             $io->title('Frontend build');
             $io->writeln('Pick an app theme or build every theme with package.json…');
         }
@@ -64,6 +69,9 @@ class FeBuildCommand extends Terminal
             'target' => $target !== '' ? $target : null,
             'action' => 'build',
             '--theme' => $input->getOption('theme'),
+            '--apps' => $input->getOption('apps'),
+            '--all' => $input->getOption('all') ? true : null,
+            '--continue-on-error' => $input->getOption('continue-on-error') ? true : null,
             '--install' => $input->getOption('install') ? true : null,
             '--no-install' => $input->getOption('no-install') ? true : null,
         ], static fn ($value) => $value !== null && $value !== false && $value !== '');

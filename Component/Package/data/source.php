@@ -30,6 +30,8 @@ return [
         'throttle' => \Pinoox\Flow\ThrottleFlow::class,
         'cors' => \Pinoox\Flow\CorsFlow::class,
         'resolve' => \Pinoox\Flow\ResolveFlow::class,
+        'api.auth' => \Pinoox\Flow\ApiAuthFlow::class,
+        'bootstrap' => \Pinoox\Flow\BootstrapFlow::class,
     ],
     'loader' => [],
     'startup' => null,

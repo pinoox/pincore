@@ -122,7 +122,19 @@ class AppProvider
 
             $subRequest->attributes->add($attributes);
 
-            return $this->handle($subRequest, HttpKernelInterface::SUB_REQUEST);
+            $kernel = $this->getKernel();
+            $previousFlowManager = method_exists($kernel, 'getFlowManager') ? $kernel->getFlowManager() : null;
+            if (class_exists(\Pinoox\Portal\FlowManager::class)) {
+                $kernel->setFlowManager(\Pinoox\Portal\FlowManager::___());
+            }
+
+            try {
+                return $this->handle($subRequest, HttpKernelInterface::SUB_REQUEST);
+            } finally {
+                if ($previousFlowManager !== null) {
+                    $kernel->setFlowManager($previousFlowManager);
+                }
+            }
         }, $path);
     }
     /**
