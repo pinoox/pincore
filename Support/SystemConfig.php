@@ -317,7 +317,7 @@ class SystemConfig
             return self::join(self::resolvePath($override), $path);
         }
 
-        $base = '~/config';
+        $base = self::PATH_DEFAULTS['project_config'];
 
         if (array_key_exists('paths', self::$cache) && is_array(self::$cache['paths'])) {
             $configured = self::$cache['paths']['project_config'] ?? null;
@@ -325,6 +325,8 @@ class SystemConfig
             if (is_string($configured) && $configured !== '') {
                 $base = $configured;
             }
+        } elseif (!is_dir(self::join(self::rootPath(), 'platform')) && is_dir(self::join(self::rootPath(), 'config'))) {
+            $base = '~/config';
         }
 
         return self::join(self::resolvePath($base), $path);
