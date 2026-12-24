@@ -274,3 +274,19 @@ it('disables AppDevRegistry lookup in production mode when no override file is s
         }
     }
 });
+
+it('ensures DB and Eloquent event dispatcher are registered before a Model boots its lifecycle events', function () {
+    $model = new class extends \Pinoox\Component\Database\Model {
+        public static bool $creatingListenerRegistered = false;
+
+        protected static function booted(): void
+        {
+            static::creating(function () {
+            });
+            self::$creatingListenerRegistered = static::getEventDispatcher() !== null;
+        }
+    };
+
+    expect($model::$creatingListenerRegistered)->toBeTrue()
+        ->and(\Pinoox\Portal\Database\DB::isRegistered())->toBeTrue();
+});
