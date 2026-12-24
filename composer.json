@@ -39,7 +39,7 @@
     "nette/php-generator": "^4.1",
     "paragonie/sodium_compat": "^2.1",
     "phpoption/phpoption": "^1.9",
-    "predis/predis": "^2.4",
+    "predis/predis": "^3.8.1",
     "symfony/asset": "^7.2",
     "symfony/cache": "^7.2",
     "symfony/console": "^7.2",
