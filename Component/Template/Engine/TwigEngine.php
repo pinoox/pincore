@@ -177,9 +177,7 @@ class TwigEngine implements EngineInterface
                     return;
                 }
 
-                $this->addFunction($names, function () use ($funcName) {
-                    return call_user_func_array($funcName, func_get_args());
-                });
+                $this->template->addFunction(new TwigFunction($names, $funcName));
             } catch (\Exception) {
             }
         }
@@ -243,13 +241,7 @@ class TwigEngine implements EngineInterface
      */
     public function exists(TemplateReferenceInterface|string $name): bool
     {
-        try {
-            $this->template->load($name);
-        } catch (LoaderError $e) {
-            return false;
-        }
-
-        return true;
+        return $this->loader->exists((string) $name);
     }
 
     /**

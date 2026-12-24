@@ -21,9 +21,31 @@ final class EventDiscovery
      */
     private static array $registered = [];
 
+    /**
+     * @var array<string, array{listeners: list<array{0: string, 1: array|string, 2: int}>, subscribers: list<string>}>
+     */
+    private static array $hydrated = [];
+
+    /**
+     * @var array<string, array{listeners: list<array{0: string, 1: array|string, 2: int}>, subscribers: list<string>}>
+     */
+    private static array $discovered = [];
+
     public static function register(string $package, AppRegister $register): void
     {
         if ($package === '' || isset(self::$registered[$package])) {
+            return;
+        }
+
+        if (isset(self::$hydrated[$package])) {
+            self::$registered[$package] = true;
+            foreach (self::$hydrated[$package]['listeners'] as [$event, $listener, $priority]) {
+                $register->listen($event, $listener, $priority);
+            }
+            foreach (self::$hydrated[$package]['subscribers'] as $subscriber) {
+                $register->subscribe($subscriber);
+            }
+
             return;
         }
 
@@ -34,10 +56,8 @@ final class EventDiscovery
 
         self::$registered[$package] = true;
 
-        self::loadDirectory($package, 'Event');
-        foreach ($config['path'] as $folder) {
-            self::loadDirectory($package, $folder);
-        }
+        $beforeListeners = count($register->collector()->listeners);
+        $beforeSubscribers = count($register->collector()->subscribers);
 
         if ($config['discover']) {
             foreach ($config['path'] as $folder) {
@@ -60,11 +80,51 @@ final class EventDiscovery
                 $register->subscribe($subscriber);
             }
         }
+
+        $capturedListeners = [];
+        foreach (array_slice($register->collector()->listeners, $beforeListeners) as [$ev, $ls, $prio]) {
+            if (is_string($ls) || (is_array($ls) && count($ls) === 2 && is_string($ls[0]) && is_string($ls[1]))) {
+                $capturedListeners[] = [(string) $ev, $ls, (int) $prio];
+            }
+        }
+        $capturedSubscribers = array_values(array_filter(
+            array_slice($register->collector()->subscribers, $beforeSubscribers),
+            'is_string',
+        ));
+
+        self::$discovered[$package] = [
+            'listeners' => $capturedListeners,
+            'subscribers' => $capturedSubscribers,
+        ];
+    }
+
+    /**
+     * @return array{listeners: list<array{0: string, 1: array|string, 2: int}>, subscribers: list<string>}
+     */
+    public static function export(string $package): array
+    {
+        return self::$discovered[$package] ?? self::$hydrated[$package] ?? [
+            'listeners' => [],
+            'subscribers' => [],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    public static function hydrate(string $package, array $payload): void
+    {
+        self::$hydrated[$package] = [
+            'listeners' => is_array($payload['listeners'] ?? null) ? $payload['listeners'] : [],
+            'subscribers' => is_array($payload['subscribers'] ?? null) ? $payload['subscribers'] : [],
+        ];
     }
 
     public static function resetState(): void
     {
         self::$registered = [];
+        self::$hydrated = [];
+        self::$discovered = [];
     }
 
     /**
@@ -157,6 +217,13 @@ final class EventDiscovery
             $class = self::classFromFile($package, $dir, $file, $folder);
             if ($class === null) {
                 continue;
+            }
+
+            if (!class_exists($class)) {
+                try {
+                    require_once $file;
+                } catch (Throwable) {
+                }
             }
 
             self::bindClass($class, $register);

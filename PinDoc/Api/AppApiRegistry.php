@@ -13,10 +13,13 @@ class AppApiRegistry
     {
         $apis = [];
 
-        foreach (AppEngine::all() as $package => $manager) {
-            if ($app !== null && $package !== $app) {
-                continue;
-            }
+        if ($app !== null) {
+            $managers = AppEngine::exists($app) ? [$app => AppEngine::manager($app)] : [];
+        } else {
+            $managers = AppEngine::all();
+        }
+
+        foreach ($managers as $package => $manager) {
 
             $cached = ApiCacheStore::loadEntries($package);
             if ($cached !== null) {

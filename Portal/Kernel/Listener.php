@@ -42,7 +42,7 @@ class Listener extends Portal
             ->setArgument('matcher', App::__ref())
             ->setArgument('requestStack', HttpKernel::__ref('request_stack'))
             ->setArgument('context', App::__ref('context'))
-            ->setArgument('logger', Logger::__ref())
+            ->setArgument('logger', null)
             ->setArgument('projectDir', null)
             ->setArgument('debug', false);
 
@@ -53,9 +53,7 @@ class Listener extends Portal
         self::__bind(QueryRouteCanonicalListener::class, 'queryRouteCanonical');
         self::__bind(QueryRouteListener::class, 'queryRoute');
         self::__bind(ViewListener::class, 'view');
-        self::__bind(RequestListener::class, 'request')->setArguments([
-            Validation::__ref(),
-        ]);
+        self::__bind(RequestListener::class, 'request');
 
         self::__bind(SessionReleaseListener::class, 'sessionRelease');
 
@@ -68,8 +66,7 @@ class Listener extends Portal
 
         self::__bind(PinooxExceptionRenderListener::class, 'pinooxExceptionRender');
 
-        self::__bind(TransactionalListener::class, 'transactional')
-            ->setArguments([DB::__ref()]);
+        self::__bind(TransactionalListener::class, 'transactional');
     }
 
     /**

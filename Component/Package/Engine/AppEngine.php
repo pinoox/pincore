@@ -81,6 +81,12 @@ class AppEngine implements EngineInterface
     private array $router;
     private array $defaultData = [];
 
+    /** @var array<string, AppManager>|null */
+    private ?array $allCache = null;
+
+    /** @var array<string, string>|null */
+    private ?array $packagePathsCache = null;
+
     /**
      * AppEngine constructor.
      *
@@ -128,6 +134,9 @@ class AppEngine implements EngineInterface
         $this->router = [];
         $this->appManager = [];
         $this->pathManager = [];
+        $this->allCache = null;
+        $this->packagePathsCache = null;
+        AppBootstrap::invalidateBootIndex();
     }
 
     public function stable(string|ReferenceInterface $packageName): bool
@@ -162,17 +171,16 @@ class AppEngine implements EngineInterface
     {
         $packageName = $this->resolvePackageKey($packageName);
         $path = $this->buildPath($path);
-        $routes = $this->webRouteFiles($this->config($packageName)->get('router.routes'));
-        $routes = $this->withCoreFileRoutes($routes, $packageName);
-        $onlyTags = $this->config($packageName)->get('router.only_tags');
+        $appConfig = $this->config($packageName);
+        $configuredRoutes = $this->webRouteFiles($appConfig->get('router.routes'));
+        $onlyTags = $appConfig->get('router.only_tags');
+        $filePrefix = FileConfig::dispatcherPath($packageName);
 
-        $cacheKey = $path . '@' . md5(json_encode($routes) . ':' . json_encode($onlyTags));
+        $cacheKey = $path . '|' . $filePrefix . '|' . md5(serialize($configuredRoutes) . ':' . serialize($onlyTags));
         if (empty($this->router[$packageName][$cacheKey])) {
+            $routes = $this->withCoreFileRoutes($configuredRoutes, $packageName, $filePrefix);
             $router = \Pinoox\Portal\Router::build($path, $routes);
             AppBootstrap::applyRoutes($packageName, $router, false);
-            if (class_exists(\Pinoox\Component\Package\SubApp::class)) {
-                \Pinoox\Component\Package\SubApp::mountFromConfig($router, $packageName);
-            }
             if (!empty($onlyTags)) {
                 $router->filterByTags((array) $onlyTags);
             }
@@ -206,11 +214,11 @@ class AppEngine implements EngineInterface
      * @param list<string|array|callable> $routes
      * @return list<string|array|callable>
      */
-    private function withCoreFileRoutes(array $routes, string $packageName): array
+    private function withCoreFileRoutes(array $routes, string $packageName, ?string $prefix = null): array
     {
         $core = dirname(__DIR__, 3) . '/routes/file.php';
         $coreNorm = str_replace('\\', '/', $core);
-        $prefix = FileConfig::dispatcherPath($packageName);
+        $prefix ??= FileConfig::dispatcherPath($packageName);
 
         foreach ($routes as $route) {
             if (is_string($route) && str_replace('\\', '/', $route) === $coreNorm) {
@@ -381,6 +389,9 @@ class AppEngine implements EngineInterface
     {
         $packageName = $this->resolvePackageKey($packageName);
         $this->arrayLoader->add($packageName, $path);
+        $this->allCache = null;
+        $this->packagePathsCache = null;
+        AppBootstrap::invalidateBootIndex();
         unset(
             $this->pathManager[$packageName],
             $this->appConfig[$packageName],
@@ -415,6 +426,10 @@ class AppEngine implements EngineInterface
      */
     public function packagePaths(): array
     {
+        if ($this->packagePathsCache !== null) {
+            return $this->packagePathsCache;
+        }
+
         $paths = [];
 
         foreach ($this->arrayLoader->getPackages() as $package => $path) {
@@ -423,20 +438,20 @@ class AppEngine implements EngineInterface
             }
         }
 
-        try {
-            $files = (new Finder())->in($this->pathApp)->depth(1)->files()->name($this->appFile);
+        if (is_dir($this->pathApp)) {
+            foreach (scandir($this->pathApp) ?: [] as $entry) {
+                if ($entry === '.' || $entry === '..' || isset($paths[$entry])) {
+                    continue;
+                }
 
-            foreach ($files as $file) {
-                $package = $file->getRelativePath();
-
-                if (!isset($paths[$package]) && $this->checkName($package)) {
-                    $paths[$package] = $this->packageLoader->path($package);
+                $dir = $this->pathApp . DIRECTORY_SEPARATOR . $entry;
+                if (is_file($dir . DIRECTORY_SEPARATOR . $this->appFile) && $this->checkName($entry)) {
+                    $paths[$entry] = $this->packageLoader->path($entry);
                 }
             }
-        } catch (DirectoryNotFoundException) {
         }
 
-        return $paths;
+        return $this->packagePathsCache = $paths;
     }
 
     /**
@@ -506,31 +521,18 @@ class AppEngine implements EngineInterface
 
     public function all(): array
     {
-        $files = [];
-        try {
-            $files = (new Finder())->in($this->pathApp)->depth(1)->files();
-
-        } catch (DirectoryNotFoundException $e) {
+        if ($this->allCache !== null) {
+            return $this->allCache;
         }
 
         $result = [];
-        $arrayPackages = $this->arrayLoader->getPackages();
-        foreach ($arrayPackages as $package => $path) {
-            if ($this->exists($package)) {
-                $result[$package] = $this->manager($package);
-            }
-        }
-        /**
-         * @var SplFileInfo $file
-         */
-
-        foreach ($files as $file) {
-            $package = $file->getRelativePath();
+        foreach (array_keys($this->packagePaths()) as $package) {
             if ($this->supports($package)) {
                 $result[$package] = $this->manager($package);
             }
         }
-        return $result;
+
+        return $this->allCache = $result;
     }
 
     /**

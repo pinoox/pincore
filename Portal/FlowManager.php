@@ -38,11 +38,38 @@ class FlowManager extends Portal
 {
     public static function __register(): void
     {
+        $aliases = self::buildDefaultAliases();
 
         self::__bind(\Pinoox\Component\Flow\FlowManager::class)->setArguments([
             self::getDefaultFlows(),
-            App::aliases()
+            $aliases,
         ]);
+    }
+
+    /**
+     * Merge app aliases with automatic `theme.<context>` flow aliases derived from `theme-contexts`
+     * so apps declaring `theme-contexts` get `theme.<name>` flows without boilerplate.
+     */
+    private static function buildDefaultAliases(): array
+    {
+        $aliases = App::aliases();
+        $contexts = App::get('theme-contexts');
+
+        if (is_array($contexts) && $contexts !== []) {
+            $autoTheme = [];
+            foreach (array_keys($contexts) as $contextName) {
+                if (is_string($contextName) && $contextName !== '') {
+                    $autoTheme[$contextName] = \Pinoox\Flow\ThemeContextFlow::for($contextName);
+                }
+            }
+
+            if ($autoTheme !== []) {
+                $existingTheme = isset($aliases['theme']) && is_array($aliases['theme']) ? $aliases['theme'] : [];
+                $aliases['theme'] = array_merge($autoTheme, $existingTheme);
+            }
+        }
+
+        return $aliases;
     }
 
     private static function getDefaultFlows(): array

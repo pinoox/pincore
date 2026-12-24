@@ -26,15 +26,13 @@ final class ModelValueResolver implements ArgumentValueResolverInterface
 {
     public function supports(Request $request, ArgumentMetadata $argument): bool
     {
-        if (!DB::hasConnection()) {
+        $type = $argument->getType();
+
+        if (!\is_string($type) || !class_exists($type) || !is_subclass_of($type, Model::class)) {
             return false;
         }
 
-        $type = $argument->getType();
-
-        return \is_string($type)
-            && class_exists($type)
-            && is_subclass_of($type, Model::class);
+        return DB::hasConnection();
     }
 
     public function resolve(Request $request, ArgumentMetadata $argument): iterable

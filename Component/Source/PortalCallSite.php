@@ -11,26 +11,82 @@ class PortalCallSite
 {
     private static ?array $last = null;
 
+    /** @var array{portal: string, method: string, args: array, trace: array}|null */
+    private static ?array $pending = null;
+
+    private static ?bool $enabledOverride = null;
+
+    public static function isEnabled(): bool
+    {
+        if (self::$enabledOverride !== null) {
+            return self::$enabledOverride;
+        }
+
+        $debug = $_ENV['APP_DEBUG'] ?? $_SERVER['APP_DEBUG'] ?? null;
+        if ($debug !== null) {
+            $normalized = strtolower((string) $debug);
+            if ($normalized === 'false' || $normalized === '0' || $normalized === '') {
+                return false;
+            }
+            if ($normalized === 'true' || $normalized === '1') {
+                return true;
+            }
+        }
+
+        $env = strtolower((string) ($_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? $_ENV['MODE'] ?? $_SERVER['MODE'] ?? ''));
+        if ($env === 'production' || $env === 'prod' || $env === 'staging') {
+            return false;
+        }
+
+        return true;
+    }
+
+    public static function setEnabled(?bool $enabled): void
+    {
+        self::$enabledOverride = $enabled;
+    }
+
     public static function capture(string $portalClass, string $method, array $args, array $trace): void
     {
-        $frame = self::callerFrame($trace);
-        if ($frame === null) {
-            self::$last = null;
+        self::$last = null;
+        self::$pending = [
+            'portal' => $portalClass,
+            'method' => $method,
+            'args' => $args,
+            'trace' => $trace,
+        ];
+    }
 
-            return;
+    public static function last(): ?array
+    {
+        if (self::$last !== null) {
+            return self::$last;
+        }
+
+        if (self::$pending === null) {
+            return null;
+        }
+
+        $pending = self::$pending;
+        self::$pending = null;
+
+        $frame = self::callerFrame($pending['trace']);
+        if ($frame === null) {
+            return null;
         }
 
         $file = str_replace('\\', '/', (string) ($frame['file'] ?? ''));
         $line = (int) ($frame['line'] ?? 0);
-        $shortName = self::shortClassName($portalClass);
+        $shortName = self::shortClassName($pending['portal']);
+        $formattedArgs = self::formatArgs($pending['args']);
 
-        self::$last = [
-            'portal' => $portalClass,
+        return self::$last = [
+            'portal' => $pending['portal'],
             'portal_short' => $shortName,
-            'method' => $method,
-            'args' => self::formatArgs($args),
-            'call' => $shortName . '::' . $method . '(' . self::formatArgs($args) . ')',
-            'target' => self::resolveTargetClass($portalClass),
+            'method' => $pending['method'],
+            'args' => $formattedArgs,
+            'call' => $shortName . '::' . $pending['method'] . '(' . $formattedArgs . ')',
+            'target' => self::resolveTargetClass($pending['portal']),
             'file' => $file,
             'line' => $line,
             'relative_file' => RouteSourceRegistry::relativePath($file),
@@ -38,14 +94,10 @@ class PortalCallSite
         ];
     }
 
-    public static function last(): ?array
-    {
-        return self::$last;
-    }
-
     public static function reset(): void
     {
         self::$last = null;
+        self::$pending = null;
     }
 
     private static function callerFrame(array $trace): ?array

@@ -53,8 +53,6 @@ class HttpKernel extends Portal
             ])->addMethodCall('setFlowManager', [
                 FlowManager::__ref(),
             ]);
-
-        self::setRouteDefault();
     }
 
     public static function set(string $package, string $path): void

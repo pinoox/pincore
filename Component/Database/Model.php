@@ -160,6 +160,13 @@ abstract class Model extends EloquentModel
      */
     protected ?string $package = null;
 
+    public static function resolveConnection($connection = null)
+    {
+        DB::ensureRegistered();
+
+        return parent::resolveConnection($connection);
+    }
+
     /**
      * Resolve the explicit Pinoox package declared on this model, if any.
      */

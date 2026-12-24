@@ -27,16 +27,21 @@ class TransactionalListener implements EventSubscriberInterface
     private ?DatabaseManager $db;
     private static array $transactionalCache = [];
 
-    public function __construct(?DatabaseManager $db)
+    public function __construct(?DatabaseManager $db = null)
     {
         $this->db = $db;
     }
 
-    public function onController(ControllerEvent $event)
+    private function db(): ?DatabaseManager
+    {
+        return $this->db ?? \Pinoox\Portal\Database\DB::___();
+    }
+
+    public function onController(ControllerEvent $event): void
     {
         $controller = $event->getController();
         if ($this->hasTransactional($controller)) {
-            $this->db?->getConnection()->beginTransaction();
+            $this->db()?->currentConnection()->beginTransaction();
             $event->getRequest()->attributes->set('transactional', true);
         }
     }
@@ -76,22 +81,22 @@ class TransactionalListener implements EventSubscriberInterface
         return (bool)$reflection->getAttributes(Transactional::class);
     }
 
-    public function onResponse(ResponseEvent $event)
+    public function onResponse(ResponseEvent $event): void
     {
         if ($event->getRequest()->attributes->get('transactional')) {
             $response = $event->getResponse();
             if ($response && $response->getStatusCode() >= 400) {
-                $this->db?->getConnection()->rollBack();
+                $this->db()?->currentConnection()->rollBack();
             } else {
-                $this->db?->getConnection()->commit();
+                $this->db()?->currentConnection()->commit();
             }
         }
     }
 
-    public function onException(ExceptionEvent $event)
+    public function onException(ExceptionEvent $event): void
     {
         if ($event->getRequest()->attributes->get('transactional')) {
-            $this->db?->getConnection()->rollBack();
+            $this->db()?->currentConnection()->rollBack();
         }
     }
 

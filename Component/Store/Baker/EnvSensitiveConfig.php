@@ -15,15 +15,38 @@ final class EnvSensitiveConfig
 {
     public const ENV_PRIORITY = 'env-over-pinker';
 
+    /** @var array<string, array{mtime: int, size: int, uses: bool}> */
+    private static array $sourceUsesEnvCache = [];
+
     public static function sourceUsesEnv(string $mainFile): bool
     {
-        if (!is_file($mainFile)) {
+        if ($mainFile === '' || !is_file($mainFile)) {
             return false;
         }
 
-        $source = (string) file_get_contents($mainFile);
+        $mtime = (int) (@filemtime($mainFile) ?: 0);
+        $size = (int) (@filesize($mainFile) ?: 0);
+        $cached = self::$sourceUsesEnvCache[$mainFile] ?? null;
 
-        return preg_match('/\\b(?:env|_env|config_env|getenv)\\s*\\(/', $source) === 1;
+        if ($cached !== null && $cached['mtime'] === $mtime && $cached['size'] === $size) {
+            return $cached['uses'];
+        }
+
+        $source = (string) @file_get_contents($mainFile);
+        $uses = preg_match('/\\b(?:env|_env|config_env|getenv)\\s*\\(/', $source) === 1;
+
+        self::$sourceUsesEnvCache[$mainFile] = [
+            'mtime' => $mtime,
+            'size' => $size,
+            'uses' => $uses,
+        ];
+
+        return $uses;
+    }
+
+    public static function clearSourceCache(): void
+    {
+        self::$sourceUsesEnvCache = [];
     }
 
     public static function shouldResolveFromEnv(): bool

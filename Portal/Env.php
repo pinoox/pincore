@@ -34,7 +34,6 @@ class Env extends Portal
 	{
 		self::__bind(\Pinoox\Component\Helpers\Env::class)->setArguments([
             Loader::getBasePath(),
-            App::path()
 		]);
 	}
 

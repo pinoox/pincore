@@ -31,7 +31,7 @@ class BootCacheStore implements CacheStoreInterface
 
     public function isFresh(string $package): bool
     {
-        return AppCacheFingerprint::isFresh($package, $this->name(), $this->sourceFiles($package));
+        return AppCacheFingerprint::isFresh($package, $this->name(), fn (): array => $this->sourceFiles($package));
     }
 
     public function build(string $package): bool
@@ -41,6 +41,7 @@ class BootCacheStore implements CacheStoreInterface
         $payload = [
             'api_manifests' => AppApiRegistryStore::export($package),
             'graphql_manifests' => AppGraphQLRegistryStore::export($package),
+            'events' => \Pinoox\Component\Event\EventDiscovery::export($package),
         ];
 
         if (ServiceContainerBootstrap::containerEnabled($package)) {
@@ -88,7 +89,14 @@ class BootCacheStore implements CacheStoreInterface
             ControllerAutowirer::rebuildFromCache($package, $data['container'], $builder);
         }
 
-        return AppApiRegistryStore::has($package) || AppGraphQLRegistryStore::has($package) || isset($data['container']);
+        if (is_array($data['events'] ?? null)) {
+            \Pinoox\Component\Event\EventDiscovery::hydrate($package, $data['events']);
+        }
+
+        return AppApiRegistryStore::has($package)
+            || AppGraphQLRegistryStore::has($package)
+            || isset($data['container'])
+            || isset($data['events']);
     }
 
     /**

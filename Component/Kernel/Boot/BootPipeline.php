@@ -180,7 +180,7 @@ class BootPipeline
     {
         $package = $this->context->package();
         if ($package !== '') {
-            DB::registerPackageConnections($package);
+            DB::deferPackageConnections($package);
         }
     }
 

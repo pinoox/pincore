@@ -10,13 +10,15 @@ use Symfony\Component\HttpKernel\KernelEvents;
 
 class RequestListener implements EventSubscriberInterface
 {
-    public function __construct(private readonly FactoryValidation $validation)
+    public function __construct(private readonly ?FactoryValidation $validation = null)
     {
     }
 
-    public function onRequestValidation(RequestEvent $event)
+    public function onRequestValidation(RequestEvent $event): void
     {
-        $event->getRequest()->setValidation($this->validation);
+        if ($this->validation !== null) {
+            $event->getRequest()->setValidation($this->validation);
+        }
     }
 
     public function onRemoveTrailingSlash(RequestEvent $event): void

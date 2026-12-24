@@ -61,22 +61,47 @@ class RouteSourceRegistry
 
     public static function route(string $name): ?array
     {
-        return self::$routes[$name] ?? null;
+        if (!isset(self::$routes[$name])) {
+            return null;
+        }
+
+        return self::$routes[$name] = self::hydrateSnippet(self::$routes[$name]);
     }
 
     public static function action(string $name): ?array
     {
         if (isset(self::$actions[$name])) {
-            return self::$actions[$name];
+            return self::$actions[$name] = self::hydrateSnippet(self::$actions[$name]);
         }
 
         foreach (self::$actions as $storedName => $entry) {
             if (str_ends_with($storedName, $name)) {
-                return $entry;
+                return self::$actions[$storedName] = self::hydrateSnippet($entry);
             }
         }
 
         return null;
+    }
+
+    /**
+     * Light accessor without triggering disk snippet read (used during normal action registration).
+     */
+    public static function actionMeta(string $name): ?array
+    {
+        return self::$actions[$name] ?? null;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     * @return array<string, mixed>
+     */
+    private static function hydrateSnippet(array $entry): array
+    {
+        if (!array_key_exists('snippet', $entry) || $entry['snippet'] === null) {
+            $entry['snippet'] = self::readSnippet((string) ($entry['file'] ?? ''), (int) ($entry['line'] ?? 0));
+        }
+
+        return $entry;
     }
 
     public static function reset(): void
@@ -124,7 +149,7 @@ class RouteSourceRegistry
             'line' => $line,
             'relative_file' => self::relativePath($file),
             'declared' => self::describeAction($declaredAction),
-            'snippet' => self::readSnippet($file, $line),
+            'snippet' => null,
             'is_closure' => $declaredAction instanceof Closure,
         ];
     }
@@ -248,7 +273,7 @@ class RouteSourceRegistry
             'line' => $line,
             'relative_file' => self::relativePath($file),
             'declared' => '{closure}',
-            'snippet' => self::readSnippet($file, $line),
+            'snippet' => null,
             'is_closure' => true,
         ];
     }

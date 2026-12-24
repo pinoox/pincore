@@ -19,7 +19,6 @@ use Pinoox\Component\Kernel\Container;
 use Pinoox\Component\Kernel\ContainerBuilder;
 use Pinoox\Component\Kernel\Loader;
 use Pinoox\Component\Kernel\LoaderManager;
-use SebastianBergmann\Type\ReflectionMapper;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 
@@ -40,6 +39,15 @@ abstract class Portal
     protected static array $__registered = [];
 
     protected static array $__booted = [];
+
+    /** @var array<string, object> Fast instance cache keyed by containerKey|serviceId */
+    protected static array $__instances = [];
+
+    /** @var array<string, array<string, \Closure>> Cached compiled replace methods per portal class */
+    protected static array $__compiledReplacesCache = [];
+
+    /** @var array<string, array{exclude: array<string, true>, include: array<string, true>, callback: array<string, true>, isCallback: bool, isHistory: bool, isAppNs: bool, appPackage: ?string}> */
+    protected static array $__metaCache = [];
 
     protected static ClassLoader $__classLoader;
 
@@ -65,13 +73,48 @@ abstract class Portal
     final public static function __rebuild()
     {
         $ids = static::__ids();
+        $container = static::__container();
+        $containerHash = spl_object_id($container);
         foreach ($ids as $id) {
             static::__rebuildService($id);
-            static::__container()->removeDefinition($id);
+            $container->removeDefinition($id);
+            unset(self::$__instances[$containerHash . '|' . $id]);
         }
 
-        unset(static::$__registered[static::__lifecycleKey()], static::$__booted[static::__lifecycleKey()]);
+        // Also purge any cached instances for this portal class across scopes
+        $prefix = $containerHash . '|' . static::__id();
+        foreach (array_keys(self::$__instances) as $cacheKey) {
+            if ($cacheKey === $prefix || str_starts_with($cacheKey, $prefix . '.')) {
+                unset(self::$__instances[$cacheKey]);
+            }
+        }
+
+        unset(
+            static::$__registered[static::__lifecycleKey()],
+            static::$__booted[static::__lifecycleKey()],
+            self::$__compiledReplacesCache[static::class],
+            self::$__metaCache[static::class],
+        );
         static::__registerLifecycle();
+    }
+
+    /**
+     * Clear fast instance cache (e.g. when a container is destroyed).
+     */
+    final public static function __clearInstanceCache(?int $containerObjectId = null): void
+    {
+        if ($containerObjectId === null) {
+            self::$__instances = [];
+
+            return;
+        }
+
+        $prefix = $containerObjectId . '|';
+        foreach (array_keys(self::$__instances) as $key) {
+            if (str_starts_with($key, $prefix)) {
+                unset(self::$__instances[$key]);
+            }
+        }
     }
 
     private static function __rebuildService(string $id): void
@@ -208,18 +251,29 @@ abstract class Portal
     }
 
     /**
-     * Get compiled replace methods.
+     * Get compiled replace methods (cached per portal class).
      * @return array
      */
     final public static function __compileReplaces(): array
     {
-        $result = [];
+        $class = static::class;
+        if (isset(self::$__compiledReplacesCache[$class])) {
+            return self::$__compiledReplacesCache[$class];
+        }
+
         $replaceItems = static::__replace();
+        if ($replaceItems === []) {
+            return self::$__compiledReplacesCache[$class] = [];
+        }
+
+        $result = [];
+        $hasStringCallable = false;
         foreach ($replaceItems as $methods => $closure) {
 
             $methods = Str::multiExplode(['|', ','], $methods);
             foreach ($methods as $method) {
                 if (is_string($closure)) {
+                    $hasStringCallable = true;
                     if (self::__has())
                         $closure = \Closure::fromCallable([static::__instance(), 'add']);
                     else
@@ -231,7 +285,44 @@ abstract class Portal
             }
         }
 
+        if (!$hasStringCallable) {
+            self::$__compiledReplacesCache[$class] = $result;
+        }
+
         return $result;
+    }
+
+    /**
+     * Cached static metadata for a portal class.
+     *
+     * @return array{exclude: array<string, true>, include: array<string, true>, callback: array<string, true>, isCallback: bool, isHistory: bool, isAppNs: bool, appPackage: ?string}
+     */
+    private static function __meta(): array
+    {
+        $class = static::class;
+        if (isset(self::$__metaCache[$class])) {
+            return self::$__metaCache[$class];
+        }
+
+        $isAppNs = str_starts_with($class, 'App\\');
+        $appPackage = null;
+        if ($isAppNs) {
+            $secondSlash = strpos($class, '\\', 4);
+            $pkg = $secondSlash !== false ? substr($class, 4, $secondSlash - 4) : '';
+            if ($pkg !== '') {
+                $appPackage = $pkg;
+            }
+        }
+
+        return self::$__metaCache[$class] = [
+            'exclude' => array_fill_keys(static::__exclude(), true),
+            'include' => array_fill_keys(static::__include(), true),
+            'callback' => array_fill_keys(static::__callback(), true),
+            'isCallback' => static::__isCallBack(),
+            'isHistory' => static::__isHistory(),
+            'isAppNs' => $isAppNs,
+            'appPackage' => $appPackage,
+        ];
     }
 
     /**
@@ -358,19 +449,26 @@ abstract class Portal
      */
     public static function __package(): ?string
     {
-        $parts = explode('\\', static::class);
-        if (count($parts) >= 2 && $parts[0] === 'App' && !empty($parts[1])) {
-            return $parts[1];
+        $meta = self::__meta();
+        if ($meta['appPackage'] !== null) {
+            return $meta['appPackage'];
         }
 
-        return static::__app() !== '~' ? static::__app() : null;
+        $app = static::__app();
+
+        return $app !== '~' ? $app : null;
     }
 
     protected static function callMethod(string $method, array $args): mixed
     {
-        PortalCallSite::capture(static::class, $method, $args, debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 18));
+        if (PortalCallSite::isEnabled()) {
+            PortalCallSite::capture(static::class, $method, $args, debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 18));
+        }
 
-        $targetPackage = static::__package();
+        $meta = self::__meta();
+
+        // Cross-package auto-meeting only applies to App\{pkg}\Portal\* classes
+        $targetPackage = $meta['appPackage'] ?? (static::__app() !== '~' ? static::__app() : null);
         if ($targetPackage !== null && class_exists(\Pinoox\Portal\App\App::class)) {
             $currentPackage = \Pinoox\Portal\App\App::package();
             if ($currentPackage !== null && $currentPackage !== $targetPackage) {
@@ -398,27 +496,39 @@ abstract class Portal
 
         $instance = static::__instance();
 
-        if (empty($instance) || self::checkMethodHasExclude($method) || !self::checkMethodHasInclude($method)) {
-            throw new \RuntimeException( static::__id() . ' Portal root has not been set.');
+        if (
+            $instance === null
+            || isset($meta['exclude'][$method])
+            || ($meta['include'] !== [] && !isset($meta['include'][$method]))
+        ) {
+            throw new \RuntimeException(static::__id() . ' Portal root has not been set.');
         }
-        self::callWatch($method, $args);
+
+        if (static::$__watcher !== []) {
+            self::callWatch($method, $args);
+        }
         self::$__method = $method;
 
-        $isCallBack = false;
-        if (static::__isCallBack()) {
-            if (static::checkMethodHasCallback($method))
-                $isCallBack = true;
-        }
+        $isCallBack = $meta['isCallback'] && isset($meta['callback'][$method]);
 
         $methods = static::__compileReplaces();
         if (isset($methods[$method])) {
             $result = $methods[$method](...$args);
-        } else if (Str::firstHas($method, '___')) {
+        } elseif (str_starts_with($method, '___')) {
             $result = self::callSubClasses($method, $args);
         } else {
             $result = $instance->$method(...$args);
         }
-        self::addHistory($method, $args, $result, $isCallBack);
+
+        static::$__lastHistory = $result;
+        if ($meta['isHistory']) {
+            static::$__history[] = [
+                'method' => $method,
+                'arguments' => $args,
+                'result' => $result,
+                'isCallback' => $isCallBack,
+            ];
+        }
 
         return $isCallBack ? new static() : $result;
     }
@@ -540,31 +650,54 @@ abstract class Portal
      */
     final public static function __instance(?string $name = null): ?object
     {
-        Loader::init();
-        $pkg = static::__package();
-        if ($pkg !== null && $pkg !== '~' && class_exists(\Pinoox\Component\Kernel\Container\ServiceContainerBootstrap::class)) {
+        if (Loader::getClassLoader() === null) {
+            Loader::init();
+        }
+
+        $meta = self::__meta();
+        $pkg = $meta['appPackage'] ?? (static::__app() !== '~' ? static::__app() : null);
+        if ($pkg !== null && $pkg !== '' && $pkg !== '~' && class_exists(\Pinoox\Component\Kernel\Container\ServiceContainerBootstrap::class)) {
             \Pinoox\Component\Kernel\Container\ServiceContainerBootstrap::boot($pkg);
         }
 
+        $serviceId = !empty($name) ? static::__name() . '.' . $name : static::__name();
+        if ($pkg !== null && $pkg !== '' && $pkg !== '~') {
+            $serviceId = $pkg . '.' . $serviceId;
+        }
+
+        $container = $meta['isAppNs'] ? Container::app($pkg) : Container::platform();
+        $cacheKey = spl_object_id($container) . '|' . $serviceId;
+
+        if (isset(self::$__instances[$cacheKey])) {
+            static::__before($serviceId);
+            $cached = self::$__instances[$cacheKey];
+            static::__after($serviceId, $cached);
+
+            return $cached;
+        }
+
         $result = null;
-        $name = static::__id($name);
-        $container = static::__container();
-        static::__before($name);
+        static::__before($serviceId);
 
-        if (!$container->has($name))
+        if (!$container->has($serviceId)) {
             static::__registerLifecycle();
-        else
+        } else {
             static::__ensureBooted();
+        }
 
-        if (!empty($name) && $container->has($name)) {
+        if ($serviceId !== '' && $container->has($serviceId)) {
             try {
-                $result = $container->get($name);
+                $result = $container->get($serviceId);
             } catch (\Exception $e) {
-                throw new \RuntimeException($e->getMessage());
+                throw new \RuntimeException($e->getMessage(), (int) $e->getCode(), $e);
+            }
+
+            if (is_object($result)) {
+                self::$__instances[$cacheKey] = $result;
             }
         }
 
-        static::__after($name, $result);
+        static::__after($serviceId, $result);
 
         return $result;
     }
@@ -611,14 +744,19 @@ abstract class Portal
     }
 
     /**
-     * get reference class
+     * get reference class (ensures target portal is registered in its container)
      * @param string|null $name
      * @return Reference
      */
     final public static function __ref(?string $name = null): Reference
     {
-        $name = static::__id($name);
-        return Container::ref($name);
+        $serviceId = static::__id($name);
+        $container = static::__container();
+        if (!$container->has($serviceId)) {
+            static::__ensureRegistered();
+        }
+
+        return Container::ref($serviceId);
     }
 
     /**
@@ -658,36 +796,18 @@ abstract class Portal
     }
 
     /**
-     * Check method return type is void
-     *
-     * @param string $method
-     * @param null $instance
-     * @return bool
-     */
-    private static function checkMethodIsVoid(string $method, $instance = null): bool
-    {
-        $returnType = null;
-        $instance = !empty($instance) ? $instance : static::__instance();
-
-        try {
-            $method = new \ReflectionMethod($instance, $method);
-            $returnType = (new ReflectionMapper)->fromReturnType($method);
-            $returnType = !empty($returnType->asString()) ? $returnType->asString() : '';
-        } catch (\ReflectionException $e) {
-        }
-
-        return $returnType === 'void';
-    }
-
-    /**
      * get container
      *
      * @return ContainerBuilder
      */
     final public static function __container(): ContainerBuilder
     {
-        $pkg = static::__package() ?? static::__app();
-        return Str::firstHas(static::class, 'App') ? Container::app($pkg) : Container::platform();
+        $meta = self::__meta();
+        if ($meta['isAppNs']) {
+            return Container::app($meta['appPackage'] ?? static::__app());
+        }
+
+        return Container::platform();
     }
 
     /**
@@ -703,10 +823,12 @@ abstract class Portal
             static::$__subNameClasses[] = $name;
         }
         $id = static::__id($name);
+        $container = static::__container();
+        unset(self::$__instances[spl_object_id($container) . '|' . $id]);
         if (is_object($class)) {
-            static::__container()->set($id, $class);
+            $container->set($id, $class);
         } else {
-            return static::__container()->register($id, $class);
+            return $container->register($id, $class);
         }
         return null;
     }

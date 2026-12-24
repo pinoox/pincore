@@ -176,17 +176,18 @@ class Router
     {
         if (is_array($path)) {
             foreach ($path as $routeName => $p) {
-                $routeName = is_string($routeName) ? $name . $routeName : $name . $this->routeName->generate($this->currentCollection()->name);
-                $path = $p['path'] ?? $p;
-                $action = $p['action'] ?? $action;
-                $methods = $p['methods'] ?? $methods;
-                $defaults = $p['defaults'] ?? $defaults;
-                $filters = $p['filters'] ?? $filters;
-                $data = $p['data'] ?? $data;
-                $property = $p['property'] ?? $property;
-                $flows = $p['flows'] ?? $flows;
-                $tags = $p['tags'] ?? $tags;
-                $this->add($path, $action, $routeName, $methods, $defaults, $filters, $property, $data, $flows, $tags);
+                $itemName = is_string($routeName) ? $name . $routeName : $name . $this->routeName->generate($this->currentCollection()->name);
+                $isArraySpec = is_array($p);
+                $itemPath = $isArraySpec ? ($p['path'] ?? '') : $p;
+                $itemAction = $isArraySpec ? ($p['action'] ?? $action) : $action;
+                $itemMethods = $isArraySpec ? ($p['methods'] ?? $methods) : $methods;
+                $itemDefaults = $isArraySpec ? ($p['defaults'] ?? $defaults) : $defaults;
+                $itemFilters = $isArraySpec ? ($p['filters'] ?? $filters) : $filters;
+                $itemData = $isArraySpec ? ($p['data'] ?? $data) : $data;
+                $itemProperty = $isArraySpec ? ($p['property'] ?? $property) : $property;
+                $itemFlows = $isArraySpec ? ($p['flows'] ?? $flows) : $flows;
+                $itemTags = $isArraySpec ? ($p['tags'] ?? $tags) : $tags;
+                $this->add($itemPath, $itemAction, $itemName, $itemMethods, $itemDefaults, $itemFilters, $itemProperty, $itemData, $itemFlows, $itemTags);
             }
         } else {
             $name = $this->buildName($name);
@@ -205,12 +206,14 @@ class Router
             );
 
             $this->currentCollection()->add($route);
-            RouteSourceRegistry::rememberRoute(
-                $route->getName(),
-                $action,
-                debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 10),
-                end($this->routeFileStack) ?: null,
-            );
+            if (\Pinoox\Component\Source\PortalCallSite::isEnabled()) {
+                RouteSourceRegistry::rememberRoute(
+                    $route->getName(),
+                    $action,
+                    debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 10),
+                    end($this->routeFileStack) ?: null,
+                );
+            }
             $this->trackActionRoute($route, $name, $action);
             $this->trackWebServerFixRoute($route, $name);
         }
@@ -400,14 +403,17 @@ class Router
             'group' => $group ?: null,
         ];
 
-        RouteSourceRegistry::rememberAction(
-            $fullName,
-            $handler,
-            debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 12),
-            $this->currentRouteFile(),
-        );
+        $source = [];
+        if (\Pinoox\Component\Source\PortalCallSite::isEnabled()) {
+            RouteSourceRegistry::rememberAction(
+                $fullName,
+                $handler,
+                debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS, 12),
+                $this->currentRouteFile(),
+            );
+            $source = RouteSourceRegistry::actionMeta($fullName) ?? [];
+        }
 
-        $source = RouteSourceRegistry::action($fullName) ?? [];
         $package = (string) ($this->app->package() ?? '');
 
         if ($package !== '') {

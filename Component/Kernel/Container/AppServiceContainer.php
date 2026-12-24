@@ -28,15 +28,34 @@ class AppServiceContainer
             IlluminateBridge::bind($abstract, $concrete);
         }
 
+        $controllers = [];
         if (!empty($config['autowire_controllers'])) {
-            self::registerControllers($builder, $package);
+            $controllers = self::discoverControllers($package);
+            self::registerControllerClasses($builder, $controllers);
         }
 
         self::$compiled[$package] = [
             'bindings' => $bindings,
-            'controllers' => self::discoverControllers($package),
+            'controllers' => $controllers,
             'singletons' => is_array($config['singletons'] ?? null) ? array_keys($config['singletons']) : [],
         ];
+    }
+
+    /**
+     * @param list<string> $controllers
+     */
+    private static function registerControllerClasses(ContainerBuilder $builder, array $controllers): void
+    {
+        foreach ($controllers as $class) {
+            if ($builder->has($class)) {
+                continue;
+            }
+
+            $definition = new Definition($class);
+            $definition->setPublic(true);
+            $definition->setAutowired(false);
+            $builder->setDefinition($class, $definition);
+        }
     }
 
     /**
