@@ -13,9 +13,13 @@ final class WebServerFixCache
     /** @var array<string, list<array{relative: string, name: string, full?: string|null}>> */
     private static array $runtimeCache = [];
 
+    /** @var array<string, true>|null */
+    private static ?array $allRelativePathsIndex = null;
+
     public static function resetRuntimeCache(): void
     {
         self::$runtimeCache = [];
+        self::$allRelativePathsIndex = null;
     }
 
     public static function path(string $package): string
@@ -94,13 +98,24 @@ final class WebServerFixCache
             $existing[$entry['relative']] = $entry;
         }
 
+        $changed = false;
+
         foreach ($entries as $entry) {
             $relative = WebServerFix::normalizePath($entry['relative']);
-            $existing[$relative] = [
+            $next = [
                 'relative' => $relative,
                 'name' => $entry['name'] ?? ($existing[$relative]['name'] ?? ''),
                 'full' => $entry['full'] ?? ($existing[$relative]['full'] ?? null),
             ];
+
+            if (!isset($existing[$relative]) || $existing[$relative] !== $next) {
+                $existing[$relative] = $next;
+                $changed = true;
+            }
+        }
+
+        if (!$changed) {
+            return;
         }
 
         self::save($package, array_values($existing));
@@ -142,15 +157,31 @@ final class WebServerFixCache
      */
     public static function allRelativePaths(): array
     {
+        if (self::$allRelativePathsIndex !== null) {
+            return array_keys(self::$allRelativePathsIndex);
+        }
+
         $paths = [];
 
         foreach (self::packagesWithCache() as $package) {
             foreach (self::load($package) as $entry) {
-                $paths[$entry['relative']] = $entry['relative'];
+                $normalized = WebServerFix::normalizePath($entry['relative']);
+                $paths[$normalized] = true;
             }
         }
 
-        return array_values($paths);
+        self::$allRelativePathsIndex = $paths;
+
+        return array_keys($paths);
+    }
+
+    public static function hasAnyRelativePath(string $normalizedPath): bool
+    {
+        if (self::$allRelativePathsIndex === null) {
+            self::allRelativePaths();
+        }
+
+        return isset(self::$allRelativePathsIndex[$normalizedPath]);
     }
 
     /**

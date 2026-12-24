@@ -40,6 +40,27 @@ class Config implements ConfigInterface
         return self::$configs[$strategy->name()];
     }
 
+    public static function cached(string $name): ?static
+    {
+        return self::$configs[$name] ?? null;
+    }
+
+    public static function hasCached(string $name): bool
+    {
+        return isset(self::$configs[$name]);
+    }
+
+    public static function clearCache(?string $name = null): void
+    {
+        if ($name === null) {
+            self::$configs = [];
+
+            return;
+        }
+
+        unset(self::$configs[$name]);
+    }
+
     /**
      * Re-read env-sensitive config files after .env is loaded.
      *

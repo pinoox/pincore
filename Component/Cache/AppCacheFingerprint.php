@@ -21,9 +21,9 @@ class AppCacheFingerprint
     }
 
     /**
-     * @param list<string> $files
+     * @param list<string>|callable(): list<string> $files
      */
-    public static function isFresh(string $package, string $store, array $files): bool
+    public static function isFresh(string $package, string $store, array|callable $files): bool
     {
         $storePath = AppCachePath::store($package, $store);
         if (!PhpCacheFile::exists($storePath)) {
@@ -40,7 +40,8 @@ class AppCacheFingerprint
             return true;
         }
 
-        $checksum = self::files($files);
+        $resolvedFiles = is_callable($files) ? $files() : $files;
+        $checksum = self::files(is_array($resolvedFiles) ? $resolvedFiles : []);
 
         return ($meta['checksum'] ?? '') === $checksum;
     }

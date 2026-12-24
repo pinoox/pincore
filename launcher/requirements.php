@@ -88,7 +88,7 @@ function pinoox_vendor_installed(): bool
 
 function pinoox_check_runtime_requirements(): void
 {
-    if (!pinoox_php_version_ok()) {
+    if (\PHP_VERSION_ID < 80200 && !pinoox_php_version_ok()) {
         $message = sprintf(
             'PHP %s or higher is required (composer.json). Current version: %s%s',
             pinoox_min_php_version(),

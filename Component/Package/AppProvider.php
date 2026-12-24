@@ -27,7 +27,7 @@ class AppProvider
     public function __construct(
         private readonly App    $app,
         public Kernel           $httpKernel,
-        public Terminal         $terminal,
+        public ?Terminal        $terminal,
         public SessionInterface $session,
         public EventDispatcher  $eventDispatcher,
     )
@@ -197,7 +197,8 @@ class AppProvider
             $this->app->setLayer(new AppLayer('/', $package));
         }
         if (empty($this->getRequest()->getHost())) {
-            $this->terminal->run();
+            $terminal = $this->terminal ?? \Pinoox\Portal\Kernel\Terminal::___();
+            $terminal->run();
         } else {
             $this->run();
         }

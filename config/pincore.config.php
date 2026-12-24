@@ -13,6 +13,6 @@ return [
     |
     */
 
-    'version_code' => 245,
-    'version_name' => '3.14.14',
+    'version_code' => 246,
+    'version_name' => '3.15.0',
 ];

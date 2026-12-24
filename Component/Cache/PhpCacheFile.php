@@ -21,12 +21,35 @@ final class PhpCacheFile
     {
         $dir = dirname($path);
         if (!is_dir($dir)) {
-            mkdir($dir, 0777, true);
+            @mkdir($dir, 0777, true);
         }
 
         self::unlinkLegacy($path);
 
-        file_put_contents($path, "<?php\n\nreturn " . self::export($data) . ";\n");
+        $content = "<?php\n\nreturn " . self::export($data) . ";\n";
+        $tmpPath = $path . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(4));
+
+        if (@file_put_contents($tmpPath, $content, LOCK_EX) !== false) {
+            if (@rename($tmpPath, $path)) {
+                OpcodeCache::invalidateFile($path, true);
+
+                return;
+            }
+
+            if (is_file($path)) {
+                @unlink($path);
+            }
+
+            if (@rename($tmpPath, $path)) {
+                OpcodeCache::invalidateFile($path, true);
+
+                return;
+            }
+
+            @unlink($tmpPath);
+        }
+
+        file_put_contents($path, $content, LOCK_EX);
         OpcodeCache::invalidateFile($path, true);
     }
 

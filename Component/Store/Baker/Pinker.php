@@ -255,8 +255,10 @@ class Pinker
 
     public function removeCache(): void
     {
-        if(is_file($this->bakedFile))
+        if (is_file($this->bakedFile)) {
             $this->fileHandler->remove($this->bakedFile);
+            HelperAnnotations::clearHeaderTagCache($this->bakedFile);
+        }
     }
 
     public function removeOverride(): void
@@ -516,6 +518,7 @@ class Pinker
 
         $this->data = $data;
         $this->fileHandler->store($this->bakedFile, $this->dumping ? $this->transmutation() : $this->format($this->generateData()));
+        HelperAnnotations::clearHeaderTagCache($this->bakedFile);
     }
 
     private function bakeOverride(): void
@@ -957,7 +960,7 @@ class Pinker
 
     private function isAssoc(array $array): bool
     {
-        return array_keys($array) !== range(0, count($array) - 1);
+        return $array !== [] && !array_is_list($array);
     }
 
     /**
@@ -1055,6 +1058,11 @@ class Pinker
 
         if (isset($info['source_size']) && (int)$info['source_size'] !== (int)$size) {
             return false;
+        }
+
+        // In production, matching mtime + size is sufficient without hashing the source file on every request.
+        if (EnvSensitiveConfig::currentMode() === \Pinoox\Component\Runtime\RuntimeMode::PRODUCTION) {
+            return true;
         }
 
         return ($info['source_hash'] ?? null) === sha1_file($this->mainFile);

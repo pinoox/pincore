@@ -190,21 +190,37 @@ it('passes force flag from Manager::attempt and Manager::attemptResult', functio
 
 it('normalizes Persian and Arabic digits and searches mobile in UserProvider', function () {
     $provider = new UserProvider();
+    $created = null;
 
-    // Persian digits: ۰۹۱۲۳۴۵۶۷۸۹ -> 09123456789
-    // In test DB, user with mobile 09123456789 exists
-    $foundPersian = $provider->retrieveByLogin('۰۹۱۲۳۴۵۶۷۸۹');
-    expect($foundPersian)->not->toBeNull()
-        ->and($foundPersian->mobile)->toBe('09123456789');
+    if ($provider->retrieveByLogin('09123456789') === null) {
+        $created = UserModel::create([
+            'fname' => 'Mobile',
+            'lname' => 'Tester',
+            'username' => 'mobile_norm_tester',
+            'email' => 'mobile_norm_tester@example.test',
+            'mobile' => '09123456789',
+            'password' => 'secret123',
+            'status' => UserModel::ACTIVE,
+        ]);
+    }
 
-    // Arabic digits: ٠٩١٢٣٤٥٦٧٨٩ -> 09123456789
-    $foundArabic = $provider->retrieveByLogin('٠٩١٢٣٤٥٦٧٨٩');
-    expect($foundArabic)->not->toBeNull()
-        ->and($foundArabic->mobile)->toBe('09123456789');
+    try {
+        // Persian digits: ۰۹۱۲۳۴۵۶۷۸۹ -> 09123456789
+        $foundPersian = $provider->retrieveByLogin('۰۹۱۲۳۴۵۶۷۸۹');
+        expect($foundPersian)->not->toBeNull()
+            ->and($foundPersian->mobile)->toBe('09123456789');
 
-    // Non-existent identifier returns null
-    $notFound = $provider->retrieveByLogin('۰۹۹۹۹۹۹۹۹۹۹');
-    expect($notFound)->toBeNull();
+        // Arabic digits: ٠٩١٢٣٤٥٦٧٨٩ -> 09123456789
+        $foundArabic = $provider->retrieveByLogin('٠٩١٢٣٤٥٦٧٨٩');
+        expect($foundArabic)->not->toBeNull()
+            ->and($foundArabic->mobile)->toBe('09123456789');
+
+        // Non-existent identifier returns null
+        $notFound = $provider->retrieveByLogin('۰۹۹۹۹۹۹۹۹۹۹');
+        expect($notFound)->toBeNull();
+    } finally {
+        $created?->delete();
+    }
 });
 
 it('reads mobile field from credentials in UserProvider::retrieveByCredentials', function () {

@@ -25,7 +25,12 @@ final class ThemeContext
             return null;
         }
 
-        return self::$active[$package] ?? ThemeContextRegistry::defaultName($config);
+        $active = self::$active[$package] ?? null;
+        if ($active !== null && in_array($active, ThemeContextRegistry::names($config), true)) {
+            return $active;
+        }
+
+        return ThemeContextRegistry::defaultName($config);
     }
 
     public static function activate(string $context, ?string $package = null): void

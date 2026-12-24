@@ -54,19 +54,21 @@ class LoaderManager
      * Call static constructor for class if exists
      *
      * @param string $className
-     * @throws \ReflectionException
      */
     private function callConstruct(string $className): void
     {
-        $classes = array_filter(self::classes, function ($class) use ($className) {
-            return ($className !== $class) && (str_contains($className, $class) || is_subclass_of($className, $class));
-        });
+        $isPortal = str_contains($className, 'Portal\\');
+        $isBootable = !$isPortal
+            && $className !== BootInterface::class
+            && interface_exists(BootInterface::class, false)
+            && is_subclass_of($className, BootInterface::class);
 
-        if (empty($classes))
+        if (!$isPortal && !$isBootable) {
             return;
+        }
 
         if (method_exists($className, self::method)) {
-            call_user_func([$className, self::method]);
+            $className::{self::method}();
         }
     }
 
@@ -95,6 +97,8 @@ class LoaderManager
     /** @var array<string, bool> */
     private array $attemptedAppAutoloads = [];
 
+    private ?\Closure $unsetMissingClosure = null;
+
     /**
      * Loads the given class or interface and invokes static constructor on it
      *
@@ -105,18 +109,16 @@ class LoaderManager
     public function loadClass($className): ?bool
     {
         if (str_starts_with($className, 'App\\')) {
-            $parts = explode('\\', $className);
-            if (count($parts) >= 2 && $parts[1] !== '') {
-                $packageName = $parts[1];
-                if ($this->resolveAppAutoload($packageName)) {
-                    // In case Composer already recorded this class as missing before registration
-                    try {
-                        $unsetMissing = \Closure::bind(function ($c) {
-                            unset($this->missingClasses[$c]);
-                        }, $this->loader, \Composer\Autoload\ClassLoader::class);
-                        $unsetMissing($className);
-                    } catch (\Throwable) {
-                    }
+            $secondSlash = strpos($className, '\\', 4);
+            $packageName = $secondSlash !== false ? substr($className, 4, $secondSlash - 4) : '';
+            if ($packageName !== '' && $this->resolveAppAutoload($packageName)) {
+                // In case Composer already recorded this class as missing before registration
+                try {
+                    $this->unsetMissingClosure ??= \Closure::bind(function (string $c): void {
+                        unset($this->missingClasses[$c]);
+                    }, $this->loader, \Composer\Autoload\ClassLoader::class);
+                    ($this->unsetMissingClosure)($className);
+                } catch (\Throwable) {
                 }
             }
         }

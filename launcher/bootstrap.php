@@ -25,6 +25,8 @@ use Pinoox\Portal\App\AppProvider;
 
 define('PINOOX_START', microtime(true));
 
+require_once PINOOX_CORE_PATH . 'functions/env.php';
+
 $loader = require PINOOX_BASE_PATH . '/vendor/autoload.php';
 
 if ($loader instanceof Composer\Autoload\ClassLoader) {
@@ -35,7 +37,7 @@ if ($loader instanceof Composer\Autoload\ClassLoader) {
 \Pinoox\Component\Helpers\EnvBootstrap::load(PINOOX_BASE_PATH);
 \Pinoox\Component\Helpers\CliErrorReporting::boot();
 
-\Pinoox\Component\Storage\StorageSetup::ensure();
+\Pinoox\Component\Storage\StorageSetup::ensureIfNeeded();
 \Pinoox\Support\SystemConfig::ensureProjectConfigFiles();
 
 AppProvider::boot();

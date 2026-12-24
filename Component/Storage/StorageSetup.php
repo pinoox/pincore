@@ -66,6 +66,25 @@ class StorageSetup
         };
     }
 
+    /**
+     * Fast bootstrap check: skip full config/Portal boot when storage root protection
+     * is already in place (99.99% of requests). Falls back to full ensure() on first run.
+     */
+    public static function ensureIfNeeded(): bool
+    {
+        $storageRoot = self::storageRoot();
+
+        if (
+            is_file($storageRoot . '/.htaccess')
+            && is_dir($storageRoot . '/local')
+            && is_dir($storageRoot . '/public')
+        ) {
+            return true;
+        }
+
+        return self::ensure();
+    }
+
     public static function ensure(): bool
     {
         $ok = self::lock();
@@ -109,16 +128,16 @@ class StorageSetup
         $ok = true;
 
         foreach ($files as $file => $stubFile) {
+            $path = $root . '/' . $file;
+            if (is_file($path)) {
+                continue;
+            }
+
             $content = $mode === self::PROTECT_UNLOCK
                 ? self::stubContent($stubFile)
                 : self::lockedStubContent($stubFile);
 
             if ($content === '') {
-                continue;
-            }
-
-            $path = $root . '/' . $file;
-            if (is_file($path)) {
                 continue;
             }
 

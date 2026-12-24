@@ -19,27 +19,63 @@ use ReflectionClass;
 
 class HelperAnnotations
 {
+    /** @var array<string, array{mtime: int, size: int, tags: array<string, string>}> */
+    private static array $headerTagCache = [];
+
     /**
-     * Get Tags Current Block in a file
+     * Get Tags Current Block in a file (fast header-only scan without token_get_all).
      *
      * @param string $file
      * @return array
      */
     public static function getTagsCurrentBlockInFile(string $file): array
     {
+        if ($file === '' || !is_file($file)) {
+            return [];
+        }
+
+        $mtime = (int) (@filemtime($file) ?: 0);
+        $size = (int) (@filesize($file) ?: 0);
+        $cached = self::$headerTagCache[$file] ?? null;
+        if ($cached !== null && $cached['mtime'] === $mtime && $cached['size'] === $size) {
+            return $cached['tags'];
+        }
+
         $tags = [];
-        if (is_file($file)) {
-            $comments = self::getDocBlocks($file);
-            $_to_string = trim(current($comments), "\**/");
-            if (\preg_match_all('/@(?P<name>[A-Za-z_-]+)(?:[ \t]+(?P<value>.*?))?[ \t]*\r?$/m', $_to_string, $matches)) {
-                $numMatches = \count($matches[0]);
-                for ($i = 0; $i < $numMatches; ++$i) {
-                    $tags[$matches['name'][$i]] = (string)$matches['value'][$i];
+        $handle = @fopen($file, 'rb');
+        if ($handle !== false) {
+            $header = (string) fread($handle, 4096);
+            fclose($handle);
+
+            if (preg_match('#/\*\*(.*?)\*/#s', $header, $blockMatch) === 1) {
+                $docBlock = $blockMatch[1];
+                if (\preg_match_all('/@(?P<name>[A-Za-z_-]+)(?:[ \t]+(?P<value>.*?))?[ \t]*\r?$/m', $docBlock, $matches)) {
+                    $numMatches = \count($matches[0]);
+                    for ($i = 0; $i < $numMatches; ++$i) {
+                        $tags[$matches['name'][$i]] = (string) $matches['value'][$i];
+                    }
                 }
             }
         }
 
+        self::$headerTagCache[$file] = [
+            'mtime' => $mtime,
+            'size' => $size,
+            'tags' => $tags,
+        ];
+
         return $tags;
+    }
+
+    public static function clearHeaderTagCache(?string $file = null): void
+    {
+        if ($file === null) {
+            self::$headerTagCache = [];
+
+            return;
+        }
+
+        unset(self::$headerTagCache[$file]);
     }
 
     /**

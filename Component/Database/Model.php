@@ -160,6 +160,31 @@ abstract class Model extends EloquentModel
      */
     protected ?string $package = null;
 
+    protected function bootIfNotBooted()
+    {
+        if (!isset(static::$booted[static::class])) {
+            DB::ensureRegistered();
+        }
+
+        parent::bootIfNotBooted();
+    }
+
+    protected static function registerModelEvent($event, $callback)
+    {
+        if (!isset(static::$dispatcher)) {
+            DB::ensureRegistered();
+        }
+
+        parent::registerModelEvent($event, $callback);
+    }
+
+    public static function resolveConnection($connection = null)
+    {
+        DB::ensureRegistered();
+
+        return parent::resolveConnection($connection);
+    }
+
     /**
      * Resolve the explicit Pinoox package declared on this model, if any.
      */

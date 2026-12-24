@@ -66,26 +66,39 @@ final class EnvBootstrap
         return array_fill_keys(array_filter(explode(',', $raw)), true);
     }
 
+    /** @var array<string, string>|null Cached raw .env file contents per basePath during load */
+    private static ?array $rawEnvContentCache = null;
+
     /**
      * @param array<string, true> $loadedFromDotenv Keys present in .env layer files
      */
     private static function applySecureDefaults(array $loadedFromDotenv, string $basePath): void
     {
-        self::reconcileModeEnvKeys($basePath);
+        self::$rawEnvContentCache = null;
+        try {
+            self::reconcileModeEnvKeys($loadedFromDotenv, $basePath);
 
-        if (!isset($loadedFromDotenv['APP_DEBUG']) && !self::envKeyDefinedInFiles($basePath, 'APP_DEBUG')) {
-            self::setEnv('APP_DEBUG', RuntimeMode::defaultDebugForMode() ? 'true' : 'false');
-        }
+            if (!isset($loadedFromDotenv['APP_DEBUG']) && !self::envKeyDefinedInFiles($basePath, 'APP_DEBUG')) {
+                self::setEnv('APP_DEBUG', RuntimeMode::defaultDebugForMode() ? 'true' : 'false');
+            }
 
-        if (!isset($loadedFromDotenv['PINOOX_EXCEPTION']) && !self::envKeyDefinedInFiles($basePath, 'PINOOX_EXCEPTION')) {
-            self::setEnv('PINOOX_EXCEPTION', 'true');
+            if (!isset($loadedFromDotenv['PINOOX_EXCEPTION']) && !self::envKeyDefinedInFiles($basePath, 'PINOOX_EXCEPTION')) {
+                self::setEnv('PINOOX_EXCEPTION', 'true');
+            }
+        } finally {
+            self::$rawEnvContentCache = null;
         }
     }
 
-    private static function reconcileModeEnvKeys(string $basePath): void
+    /**
+     * @param array<string, true> $loadedFromDotenv
+     */
+    private static function reconcileModeEnvKeys(array $loadedFromDotenv, string $basePath): void
     {
+        // Note: Symfony Dotenv::bootEnv() synthesizes APP_ENV when absent from .env, so
+        // explicit file presence (cached once in $rawEnvContentCache) must decide APP_ENV vs MODE.
         $appEnvExplicit = self::envKeyDefinedInFiles($basePath, 'APP_ENV');
-        $modeExplicit = self::envKeyDefinedInFiles($basePath, 'MODE');
+        $modeExplicit = isset($loadedFromDotenv['MODE']) || self::envKeyDefinedInFiles($basePath, 'MODE');
 
         if ($appEnvExplicit) {
             $normalized = RuntimeMode::normalize((string) SystemConfig::env('APP_ENV'));
@@ -105,26 +118,28 @@ final class EnvBootstrap
 
     private static function envKeyDefinedInFiles(string $basePath, string $key): bool
     {
-        $root = rtrim(str_replace('\\', '/', $basePath), '/');
-        $candidates = [$root . '/.env'];
+        if (self::$rawEnvContentCache === null) {
+            self::$rawEnvContentCache = [];
+            $root = rtrim(str_replace('\\', '/', $basePath), '/');
+            foreach ([$root . '/.env', $root . '/.env.local'] as $file) {
+                if (!is_file($file)) {
+                    continue;
+                }
 
-        if (is_file($root . '/.env.local')) {
-            $candidates[] = $root . '/.env.local';
+                $contents = @file_get_contents($file);
+                if (is_string($contents) && $contents !== '') {
+                    self::$rawEnvContentCache[$file] = $contents;
+                }
+            }
+        }
+
+        if (self::$rawEnvContentCache === []) {
+            return false;
         }
 
         $pattern = '/^\s*' . preg_quote($key, '/') . '\s*=/m';
 
-        foreach ($candidates as $file) {
-            if (!is_file($file)) {
-                continue;
-            }
-
-            $contents = @file_get_contents($file);
-
-            if (!is_string($contents) || $contents === '') {
-                continue;
-            }
-
+        foreach (self::$rawEnvContentCache as $contents) {
             if (preg_match($pattern, $contents) === 1) {
                 return true;
             }

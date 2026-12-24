@@ -176,6 +176,9 @@ class DB extends Portal
 
     private static bool $registering = false;
 
+    /** @var array<string, true> */
+    private static array $deferredPackages = [];
+
     public static function __register(): void
     {
         self::__bind(\Pinoox\Component\Database\DatabaseManager::class)->setArguments([
@@ -216,8 +219,31 @@ class DB extends Portal
         return false;
     }
 
+    public static function isRegistered(): bool
+    {
+        return self::$coreRegistered;
+    }
+
     /**
-     * Register the core database connection when a DB operation is first needed (CLI lazy boot).
+     * Queue package connection registration until the database is first touched.
+     */
+    public static function deferPackageConnections(string $package): void
+    {
+        if ($package === '') {
+            return;
+        }
+
+        if (self::$coreRegistered) {
+            self::registerPackageConnections($package);
+
+            return;
+        }
+
+        self::$deferredPackages[$package] = true;
+    }
+
+    /**
+     * Register the core database connection when a DB operation is first needed (CLI/Web lazy boot).
      *
      * @throws Exception
      */
@@ -283,6 +309,14 @@ class DB extends Portal
             self::bootEloquent();
 
             self::$coreRegistered = true;
+
+            if (self::$deferredPackages !== []) {
+                $packages = array_keys(self::$deferredPackages);
+                self::$deferredPackages = [];
+                foreach ($packages as $package) {
+                    self::registerPackageConnections($package);
+                }
+            }
         } finally {
             self::$registering = false;
         }

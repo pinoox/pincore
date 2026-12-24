@@ -377,6 +377,10 @@ class Request extends RequestSymfony
 
     public function getValidation(): ValidationFactory
     {
+        if (!isset($this->validation)) {
+            $this->validation = \Pinoox\Portal\Validation::___();
+        }
+
         return $this->validation;
     }
 

@@ -55,7 +55,7 @@ class AppProvider extends Portal
         self::__bind(\Pinoox\Component\Package\AppProvider::class)->setArguments([
             App::__ref(),
             HttpKernel::__ref(),
-            Terminal::__ref(),
+            null,
             Session::__ref(),
             Event::__ref(),
         ]);
@@ -69,11 +69,17 @@ class AppProvider extends Portal
     private static function require(): void
     {
         SessionStarter::configureSavePath();
-        Dumper::register();
 
-        Env::register();
-        SystemConfig::clearCache();
-        ConfigStore::reloadEnvSensitive();
+        $appDebug = (bool) (RuntimeMode::readGlobal()['debug'] ?? false);
+        if ($appDebug) {
+            Dumper::register();
+        }
+
+        if (!\Pinoox\Component\Helpers\EnvBootstrap::loaded()) {
+            Env::register();
+            SystemConfig::clearCache();
+            ConfigStore::reloadEnvSensitive();
+        }
 
         try {
             Identity::boot();
@@ -84,11 +90,7 @@ class AppProvider extends Portal
         // Always register the handler so production gets a friendly page (not PHP display_errors).
         // PINOOX_EXCEPTION controls rich vs generic rendering inside the handler.
         if (!PinooxDebug::isEnabled()) {
-            PinooxDebug::enable(RuntimeMode::bootDebugEnabled());
-        }
-
-        if (PHP_SAPI !== 'cli') {
-            DB::register();
+            PinooxDebug::enable(RuntimeMode::bootDebugEnabled(), $appDebug);
         }
     }
 

@@ -92,14 +92,25 @@ class AppCacheConfig
         $config = self::resolve($package);
         $options = $config['twig'];
         $production = $config['mode'] === self::MODE_PRODUCTION;
-        if ($config['enabled'] && !empty($config['stores']['twig']) && $package !== '') {
+        $twigStoreAllowed = !empty($config['stores']['twig']);
+
+        // Compile Twig templates to disk cache whenever cache is explicitly enabled,
+        // or automatically in production unless twig caching was explicitly disabled.
+        $shouldCacheTwig = ($config['enabled'] && $twigStoreAllowed)
+            || ($production && $twigStoreAllowed && ($options['cache'] ?? null) !== false);
+
+        if ($shouldCacheTwig && $package !== '') {
             $cacheDir = AppCachePath::twig($package);
             $options['cache'] = $options['cache'] ?? $cacheDir;
             $options['auto_reload'] = $options['auto_reload'] ?? !$production;
         }
+
         if ($production) {
             $options['debug'] = $options['debug'] ?? false;
+        } else {
+            $options['debug'] = $options['debug'] ?? true;
         }
+
         return $options;
     }
     /**

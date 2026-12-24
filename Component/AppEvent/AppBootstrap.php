@@ -71,26 +71,27 @@ class AppBootstrap
             return self::$globalBootPackagesCache;
         }
 
-        $packages = [];
+        $index = self::loadBootIndex();
 
-        foreach (AppEngine::all() as $package => $manager) {
-            if (!$manager->stable()) {
-                continue;
-            }
-
-            if ((bool) $manager->config()->get('boot-global')) {
-                $packages[] = $package;
-            }
-        }
-
-        sort($packages);
-
-        return self::$globalBootPackagesCache = $packages;
+        return self::$globalBootPackagesCache = $index['global'];
     }
 
     /** @var list<string>|null */
 
     private static ?array $globalBootPackagesCache = null;
+
+    /** @var array{global: list<string>, extenders: array<string, list<string>>}|null */
+    private static ?array $bootIndexCache = null;
+
+    /**
+     * Clear cached global/extender boot index (called when packages are added/rebuilt).
+     */
+    public static function invalidateBootIndex(): void
+    {
+        self::$extenderIndex = null;
+        self::$globalBootPackagesCache = null;
+        self::$bootIndexCache = null;
+    }
 
     /**
      * Reset in-memory boot state (tests only).
@@ -102,6 +103,7 @@ class AppBootstrap
         self::$pendingIntegration = [];
         self::$extenderIndex = null;
         self::$globalBootPackagesCache = null;
+        self::$bootIndexCache = null;
         self::$kernelReady = false;
         AppRegisterCollector::$pendingWhen = [];
         AppWatchRegistry::reset();
@@ -408,30 +410,106 @@ class AppBootstrap
             return self::$extenderIndex;
         }
 
-        $index = [];
+        $index = self::loadBootIndex();
+
+        return self::$extenderIndex = $index['extenders'];
+    }
+
+    /**
+     * Build or load a fingerprint-validated index of `boot-global` apps and `extends` targets
+     * so normal HTTP requests never parse `app.php` (or Pinker / AppEnvBridge) for every installed app.
+     *
+     * @return array{global: list<string>, extenders: array<string, list<string>>}
+     */
+    private static function loadBootIndex(): array
+    {
+        if (self::$bootIndexCache !== null) {
+            return self::$bootIndexCache;
+        }
+
+        $packagePaths = AppEngine::packagePaths();
+        if ($packagePaths === []) {
+            return self::$bootIndexCache = ['global' => [], 'extenders' => []];
+        }
+
+        $appFile = AppEngine::getAppFile();
+        $pinkerRoot = rtrim(str_replace('\\', '/', \Pinoox\Support\SystemConfig::path('pinker')), '/');
+        $indexFile = $pinkerRoot . '/bake/platform/app-boot-index.php';
+
+        ksort($packagePaths);
+        $fingerprintParts = [];
+        foreach ($packagePaths as $package => $dir) {
+            $sourceFile = rtrim(str_replace('\\', '/', $dir), '/') . '/' . $appFile;
+            $stateFile = $pinkerRoot . '/state/apps/' . $package . '/' . $appFile;
+            $stableFile = $pinkerRoot . '/stable/apps/' . $package . '/' . $appFile;
+
+            $srcStat = is_file($sourceFile) ? ((@filemtime($sourceFile) ?: 0) . ':' . (@filesize($sourceFile) ?: 0)) : '0';
+            $stateStat = is_file($stateFile) ? ((@filemtime($stateFile) ?: 0) . ':' . (@filesize($stateFile) ?: 0)) : '0';
+            $stableStat = is_file($stableFile) ? ((@filemtime($stableFile) ?: 0) . ':' . (@filesize($stableFile) ?: 0)) : '0';
+
+            $fingerprintParts[] = $package . '|' . $srcStat . '|' . $stateStat . '|' . $stableStat;
+        }
+
+        $fingerprint = sha1(implode("\n", $fingerprintParts));
+
+        if (is_file($indexFile)) {
+            $cached = \Pinoox\Component\Cache\PhpCacheFile::read($indexFile);
+            if (
+                is_array($cached)
+                && ($cached['fingerprint'] ?? null) === $fingerprint
+                && is_array($cached['global'] ?? null)
+                && is_array($cached['extenders'] ?? null)
+            ) {
+                return self::$bootIndexCache = [
+                    'global' => $cached['global'],
+                    'extenders' => $cached['extenders'],
+                ];
+            }
+        }
+
+        $global = [];
+        $extenders = [];
 
         foreach (AppEngine::all() as $package => $manager) {
             if (!$manager->stable()) {
                 continue;
             }
 
-            $extends = $manager->config()->get('extends') ?? [];
-            if (!is_array($extends)) {
-                continue;
+            $cfg = $manager->config();
+            if ((bool) $cfg->get('boot-global')) {
+                $global[] = $package;
             }
 
-            foreach ($extends as $target) {
-                if (!is_string($target) || $target === '') {
-                    continue;
-                }
+            $extends = $cfg->get('extends') ?? [];
+            if (is_array($extends)) {
+                foreach ($extends as $target) {
+                    if (!is_string($target) || $target === '') {
+                        continue;
+                    }
 
-                $index[$target][] = $package;
+                    $extenders[$target][] = $package;
+                }
             }
         }
 
-        self::$extenderIndex = $index;
+        sort($global);
 
-        return $index;
+        $result = [
+            'global' => $global,
+            'extenders' => $extenders,
+        ];
+
+        try {
+            \Pinoox\Component\Cache\PhpCacheFile::write($indexFile, [
+                'fingerprint' => $fingerprint,
+                'global' => $global,
+                'extenders' => $extenders,
+            ]);
+        } catch (\Throwable) {
+            // Non-writable pinker directory in read-only environments must not break boot.
+        }
+
+        return self::$bootIndexCache = $result;
     }
 }
 

@@ -7,7 +7,13 @@ use Pinoox\Component\Router\Router;
 
 class ApiRouteLoader
 {
-    private array $loaded = [];
+    /** @var array<string, true> Track loaded router+package+version tuples across instances */
+    private static array $loadedOnRouters = [];
+
+    public static function resetLoaded(): void
+    {
+        self::$loadedOnRouters = [];
+    }
 
     public function __construct(private readonly AppApiRegistry $registry = new AppApiRegistry())
     {
@@ -16,11 +22,12 @@ class ApiRouteLoader
     public function load(Router $router, ?string $app = null, ?string $version = null): array
     {
         $entries = $this->registry->all($app, $version);
+        $routerId = spl_object_id($router);
 
         foreach ($entries as $entry) {
             $package = (string)$entry['app'];
-            $key = $package . ':' . $entry['version'];
-            if (isset($this->loaded[$key])) {
+            $key = $routerId . ':' . $package . ':' . $entry['version'];
+            if (isset(self::$loadedOnRouters[$key])) {
                 continue;
             }
 
@@ -53,7 +60,7 @@ class ApiRouteLoader
                 );
             }
 
-            $this->loaded[$key] = true;
+            self::$loadedOnRouters[$key] = true;
         }
 
         return $entries;

@@ -13,6 +13,7 @@ class AppApiServiceProvider
     public static function resetState(): void
     {
         self::$registered = [];
+        ApiRouteLoader::resetLoaded();
     }
 
     public static function register(): array

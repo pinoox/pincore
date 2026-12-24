@@ -167,12 +167,65 @@ class AppDevRegistry
     }
 
     /**
+     * Whether dev-server cross-app discovery is active in the current runtime mode.
+     * Never touch ~/.pinoox/dev_apps.json or spawn OS process checks in production/staging
+     * unless an explicit registry file path was configured (e.g. tests).
+     */
+    public static function isEnabledForRuntime(): bool
+    {
+        if (self::$filePath !== null && self::$filePath !== '') {
+            return true;
+        }
+
+        $fromEnv = getenv('PINOOX_DEV_REGISTRY_FILE');
+        if (is_string($fromEnv) && trim($fromEnv) !== '') {
+            return true;
+        }
+
+        $env = strtolower((string) ($_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? $_ENV['MODE'] ?? $_SERVER['MODE'] ?? ''));
+
+        return !in_array($env, ['prod', 'production', 'staging', 'test', 'testing'], true);
+    }
+
+    /**
+     * Return package => directory path map from the dev registry without spawning
+     * per-PID OS liveness checks (fast path for autoload/AppEngine registration).
+     *
+     * @return array<string, string>
+     */
+    public static function registeredPaths(): array
+    {
+        if (!self::isEnabledForRuntime()) {
+            return [];
+        }
+
+        $paths = [];
+        foreach (self::readAll() as $package => $entry) {
+            $path = $entry['path'] ?? null;
+            if (is_string($package) && $package !== '' && is_string($path) && $path !== '' && is_dir($path)) {
+                $paths[$package] = $path;
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
      * Get the local directory path for a package if registered (running or offline) and directory exists.
      */
     public static function path(string $package): ?string
     {
-        $entry = self::get($package, false);
-        $path = $entry['path'] ?? null;
+        if (!self::isEnabledForRuntime()) {
+            return null;
+        }
+
+        $package = trim($package);
+        if ($package === '') {
+            return null;
+        }
+
+        $entries = self::readAll();
+        $path = $entries[$package]['path'] ?? null;
 
         if (is_string($path) && $path !== '' && is_dir($path)) {
             return $path;

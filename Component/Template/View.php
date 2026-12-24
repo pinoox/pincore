@@ -81,9 +81,11 @@ class View implements ViewInterface
             $this->phpEngine,
         ]);
 
-        // add twig extensions
-        $this->twigEngine->template->enableDebug();
-        $this->twigEngine->addExtension(new DebugExtension());
+        // add twig extensions (debug extension only when Twig debug is enabled)
+        if (!empty($this->twigOptions['debug'])) {
+            $this->twigEngine->template->enableDebug();
+            $this->twigEngine->addExtension(new DebugExtension());
+        }
         $this->twigEngine->addExtension(new StringLoaderExtension());
 
         // add twig functions

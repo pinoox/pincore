@@ -26,7 +26,7 @@ class RouteCacheStore implements CacheStoreInterface
 
     public function isFresh(string $package): bool
     {
-        return AppCacheFingerprint::isFresh($package, $this->name(), $this->sourceFiles($package));
+        return AppCacheFingerprint::isFresh($package, $this->name(), fn (): array => $this->sourceFiles($package));
     }
 
     public function build(string $package): bool

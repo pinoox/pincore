@@ -76,13 +76,10 @@ class AppEngine extends Portal
 			$packages[$devPackage] = (string)Loader::getBasePath();
 		}
 
-		if (class_exists(AppDevRegistry::class)) {
-			foreach (AppDevRegistry::all() as $pkg => $entry) {
+		if (class_exists(AppDevRegistry::class) && AppDevRegistry::isEnabledForRuntime()) {
+			foreach (AppDevRegistry::registeredPaths() as $pkg => $path) {
 				if (!isset($packages[$pkg]) && ($devPackage === null || $pkg !== $devPackage)) {
-					$path = $entry['path'] ?? null;
-					if (is_string($path) && $path !== '' && is_dir($path)) {
-						$packages[$pkg] = $path;
-					}
+					$packages[$pkg] = $path;
 				}
 			}
 		}

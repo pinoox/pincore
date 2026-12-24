@@ -36,6 +36,12 @@ class DatabaseManager extends Capsule
 
     private array $packageConnections = [];
 
+    /** @var array<string, string|false> */
+    private array $declaredModelPackageCache = [];
+
+    /** @var array<string, string> */
+    private array $packageTablePrefixCache = [];
+
     public function __construct($container)
     {
         PinooxConnectionFactory::register();
@@ -69,6 +75,8 @@ class DatabaseManager extends Capsule
         }
 
         $this->packageConnections = [];
+        $this->declaredModelPackageCache = [];
+        $this->packageTablePrefixCache = [];
     }
 
     public function currentConnection($connection = null): Connection
@@ -220,8 +228,12 @@ class DatabaseManager extends Capsule
             return $this->connectionPrefix(self::CORE_CONNECTION) !== '' ? '' : self::DEFAULT_CORE_TABLE_PREFIX;
         }
 
+        if (isset($this->packageTablePrefixCache[$package])) {
+            return $this->packageTablePrefixCache[$package];
+        }
+
         if (!AppEngine::exists($package)) {
-            return $this->shortPackagePrefix($package);
+            return $this->packageTablePrefixCache[$package] = $this->shortPackagePrefix($package);
         }
 
         // Prefer explicit table/database.prefix from the package app.php.
@@ -230,10 +242,10 @@ class DatabaseManager extends Capsule
         $explicitPrefix = $this->explicitTablePrefix($database, $config->get('table'));
 
         if ($explicitPrefix !== null) {
-            return $this->packageConnectionPrefix($package) === $explicitPrefix ? '' : $explicitPrefix;
+            return $this->packageTablePrefixCache[$package] = $this->packageConnectionPrefix($package) === $explicitPrefix ? '' : $explicitPrefix;
         }
 
-        return empty($this->normalizePackageConnections($database))
+        return $this->packageTablePrefixCache[$package] = empty($this->normalizePackageConnections($database))
             ? $this->shortPackagePrefix($package)
             : '';
     }
@@ -258,21 +270,35 @@ class DatabaseManager extends Capsule
 
     private function declaredPackageForModel(string $class): ?string
     {
+        if (array_key_exists($class, $this->declaredModelPackageCache)) {
+            $cached = $this->declaredModelPackageCache[$class];
+
+            return $cached === false ? null : $cached;
+        }
+
         if (!class_exists($class) || !is_subclass_of($class, Model::class)) {
+            $this->declaredModelPackageCache[$class] = false;
+
             return null;
         }
 
         try {
             $reflection = new \ReflectionClass($class);
             if (!$reflection->hasProperty('package')) {
+                $this->declaredModelPackageCache[$class] = false;
+
                 return null;
             }
 
             $defaults = $reflection->getDefaultProperties();
             $package = $defaults['package'] ?? null;
+            $resolved = is_string($package) && trim($package) !== '' ? trim($package) : null;
+            $this->declaredModelPackageCache[$class] = $resolved ?? false;
 
-            return is_string($package) && trim($package) !== '' ? trim($package) : null;
+            return $resolved;
         } catch (\Throwable) {
+            $this->declaredModelPackageCache[$class] = false;
+
             return null;
         }
     }

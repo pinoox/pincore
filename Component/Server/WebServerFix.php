@@ -130,15 +130,16 @@ final class WebServerFix
 
     public static function isRootFixPath(string $path): bool
     {
-        $normalized = self::normalizePath($path);
-
-        foreach (WebServerFixCache::allRelativePaths() as $relative) {
-            if ($normalized === self::normalizePath($relative)) {
-                return true;
-            }
+        if ($path === '' || $path === '/') {
+            return false;
         }
 
-        return false;
+        // Fast-path: root fix paths are static-like asset/manifest routes (containing a dot) or explicitly cached.
+        if (!str_contains($path, '.')) {
+            return false;
+        }
+
+        return WebServerFixCache::hasAnyRelativePath(self::normalizePath($path));
     }
 
     public static function matches(string $uri, ?string $documentRoot = null): bool

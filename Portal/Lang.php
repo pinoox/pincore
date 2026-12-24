@@ -18,6 +18,7 @@ use Illuminate\Contracts\Translation\Loader as ObjectPortal3;
 use Illuminate\Translation\MessageSelector as ObjectPortal2;
 use Illuminate\Translation\Translator as ObjectPortal1;
 use Pinoox\Component\Source\Portal;
+use Pinoox\Component\Template\Theme\ThemeStack;
 use Pinoox\Component\Translator\Loader\FileLoader;
 use Pinoox\Component\Translator\Translator;
 use Pinoox\Portal\App\App;
@@ -73,8 +74,12 @@ class Lang extends Portal
         $paths = [
             SystemConfig::path('system_lang'),
             Path::get($folder),
-            View::asstes($folder),
         ];
+
+        $themeLangPath = self::resolveThemeLangPath($folder);
+        if ($themeLangPath !== null && $themeLangPath !== '') {
+            $paths[] = $themeLangPath;
+        }
 
         self::__bind(FileLoader::class, 'loader')
             ->setArgument('path', $paths)
@@ -86,6 +91,23 @@ class Lang extends Portal
         ])->addMethodCall('setFallback', [
             $localeFallback
         ]);
+    }
+
+    /**
+     * Resolve active theme lang folder without eagerly instantiating Portal\View (Twig).
+     */
+    private static function resolveThemeLangPath(string $folder): ?string
+    {
+        try {
+            $stack = ThemeStack::resolve(App::package());
+            $firstPath = $stack['paths'][0] ?? null;
+            if (is_string($firstPath) && $firstPath !== '') {
+                return rtrim(str_replace('\\', '/', $firstPath), '/') . '/' . ltrim($folder, '/');
+            }
+        } catch (\Throwable) {
+        }
+
+        return null;
     }
 
     public static function __app(): string

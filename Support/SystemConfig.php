@@ -9,6 +9,11 @@ class SystemConfig
 {
     private static array $cache = [];
 
+    /** @var array<string, string> */
+    private static array $resolvedPathCache = [];
+
+    private static ?string $projectDirCache = null;
+
     /** Config names that must never go through Pinker (bootstrap / path resolution). */
     private const DIRECT_LOAD_CONFIGS = ['paths'];
 
@@ -95,16 +100,43 @@ class SystemConfig
         return $data;
     }
 
+    /**
+     * Path keys that must follow process env after config files were cached (test bootstrap).
+     *
+     * @var array<string, string>
+     */
+    private const RUNTIME_PATH_ENV_OVERRIDES = [
+        'config' => 'PINOOX_CONFIG_PATH',
+        'system' => 'PINOOX_CONFIG_PATH',
+        'pinker_config' => 'PINOOX_PINKER_CONFIG_PATH',
+        'apps' => 'PINOOX_APPS_PATH',
+        'pinker' => 'PINOOX_PINKER_PATH',
+        'storage' => 'PINOOX_STORAGE_PATH',
+        'project_config' => 'PINOOX_PROJECT_CONFIG_PATH',
+        'project_registry' => 'PINOOX_PROJECT_REGISTRY_PATH',
+        'project_router' => 'PINOOX_PROJECT_ROUTER_PATH',
+        'project_domain' => 'PINOOX_PROJECT_DOMAIN_PATH',
+        'project_pinoox' => 'PINOOX_PROJECT_PINOOX_PATH',
+        'project_pincore' => 'PINOOX_PROJECT_PINCORE_PATH',
+        'platform_lang' => 'PINOOX_PLATFORM_LANG_PATH',
+        'platform_database' => 'PINOOX_PLATFORM_DATABASE_PATH',
+        'platform_migrations' => 'PINOOX_PLATFORM_MIGRATIONS_PATH',
+        'platform_seeders' => 'PINOOX_PLATFORM_SEEDERS_PATH',
+        'platform_factories' => 'PINOOX_PLATFORM_FACTORIES_PATH',
+        'platform_patches' => 'PINOOX_PLATFORM_PATCHES_PATH',
+        'platform_models' => 'PINOOX_PLATFORM_MODELS_PATH',
+        'stubs' => 'PINOOX_STUBS_PATH',
+        'wizard_tmp' => 'PINOOX_WIZARD_TMP_PATH',
+        'pinion_uploads' => 'PINOOX_PINION_UPLOADS_PATH',
+        'package_manual' => 'PINOOX_PACKAGE_MANUAL_PATH',
+    ];
+
     public static function path(string $key, ?string $default = null): string
     {
         $key = self::PATH_KEY_ALIASES[$key] ?? $key;
 
-        foreach (self::runtimePathEnvOverrides() as $pathKey => $envKey) {
-            if ($key !== $pathKey) {
-                continue;
-            }
-
-            $override = self::env($envKey);
+        if (isset(self::RUNTIME_PATH_ENV_OVERRIDES[$key])) {
+            $override = self::env(self::RUNTIME_PATH_ENV_OVERRIDES[$key]);
             if (is_string($override) && $override !== '') {
                 return self::resolvePath($override);
             }
@@ -121,37 +153,11 @@ class SystemConfig
     }
 
     /**
-     * Path keys that must follow process env after config files were cached (test bootstrap).
-     *
      * @return array<string, string> path key => env var
      */
     private static function runtimePathEnvOverrides(): array
     {
-        return [
-            'config' => 'PINOOX_CONFIG_PATH',
-            'system' => 'PINOOX_CONFIG_PATH',
-            'pinker_config' => 'PINOOX_PINKER_CONFIG_PATH',
-            'apps' => 'PINOOX_APPS_PATH',
-            'pinker' => 'PINOOX_PINKER_PATH',
-            'storage' => 'PINOOX_STORAGE_PATH',
-            'project_config' => 'PINOOX_PROJECT_CONFIG_PATH',
-            'project_registry' => 'PINOOX_PROJECT_REGISTRY_PATH',
-            'project_router' => 'PINOOX_PROJECT_ROUTER_PATH',
-            'project_domain' => 'PINOOX_PROJECT_DOMAIN_PATH',
-            'project_pinoox' => 'PINOOX_PROJECT_PINOOX_PATH',
-            'project_pincore' => 'PINOOX_PROJECT_PINCORE_PATH',
-            'platform_lang' => 'PINOOX_PLATFORM_LANG_PATH',
-            'platform_database' => 'PINOOX_PLATFORM_DATABASE_PATH',
-            'platform_migrations' => 'PINOOX_PLATFORM_MIGRATIONS_PATH',
-            'platform_seeders' => 'PINOOX_PLATFORM_SEEDERS_PATH',
-            'platform_factories' => 'PINOOX_PLATFORM_FACTORIES_PATH',
-            'platform_patches' => 'PINOOX_PLATFORM_PATCHES_PATH',
-            'platform_models' => 'PINOOX_PLATFORM_MODELS_PATH',
-            'stubs' => 'PINOOX_STUBS_PATH',
-            'wizard_tmp' => 'PINOOX_WIZARD_TMP_PATH',
-            'pinion_uploads' => 'PINOOX_PINION_UPLOADS_PATH',
-            'package_manual' => 'PINOOX_PACKAGE_MANUAL_PATH',
-        ];
+        return self::RUNTIME_PATH_ENV_OVERRIDES;
     }
 
     /**
@@ -311,7 +317,7 @@ class SystemConfig
             return self::join(self::resolvePath($override), $path);
         }
 
-        $base = '~/config';
+        $base = self::PATH_DEFAULTS['project_config'];
 
         if (array_key_exists('paths', self::$cache) && is_array(self::$cache['paths'])) {
             $configured = self::$cache['paths']['project_config'] ?? null;
@@ -319,6 +325,8 @@ class SystemConfig
             if (is_string($configured) && $configured !== '') {
                 $base = $configured;
             }
+        } elseif (!is_dir(self::join(self::rootPath(), 'platform')) && is_dir(self::join(self::rootPath(), 'config'))) {
+            $base = '~/config';
         }
 
         return self::join(self::resolvePath($base), $path);
@@ -452,43 +460,51 @@ class SystemConfig
     {
         $path = trim(str_replace('\\', '/', $path));
 
-        if ($path === '') {
+        if ($path === '' || $path === '~') {
             return self::rootPath();
         }
 
-        if ($path === '~') {
-            return self::rootPath();
-        }
-
-        if (str_starts_with($path, '~/')) {
-            return self::join(self::rootPath(), substr($path, 2));
-        }
-
-        foreach ([
-            '~config' => self::configPath(),
-            '~system' => self::configPath(),
-            '~project' => is_dir(self::join(self::rootPath(), 'platform'))
-                ? self::join(self::rootPath(), 'platform')
-                : self::join(self::rootPath(), 'config'),
-            '~pincore' => self::corePath(),
-            '~pinker' => self::pathWithoutAlias('pinker', 'pinker'),
-            '~pinx' => self::path('pinx', '~/pinx'),
-            '~storage' => self::pathWithoutAlias('storage', 'storage'),
-        ] as $alias => $basePath) {
-            if ($path === $alias) {
-                return $basePath;
+        if ($path[0] === '~') {
+            if (str_starts_with($path, '~/')) {
+                return self::join(self::rootPath(), substr($path, 2));
             }
 
-            if (str_starts_with($path, $alias . '/')) {
-                return self::join($basePath, substr($path, strlen($alias) + 1));
+            $slashPos = strpos($path, '/');
+            $alias = $slashPos === false ? $path : substr($path, 0, $slashPos);
+            $rest = $slashPos === false ? '' : substr($path, $slashPos + 1);
+
+            $basePath = match ($alias) {
+                '~config', '~system' => self::configPath(),
+                '~project' => self::resolveProjectDir(),
+                '~pincore' => self::corePath(),
+                '~pinker' => self::pathWithoutAlias('pinker', 'pinker'),
+                '~pinx' => self::path('pinx', '~/pinx'),
+                '~storage' => self::pathWithoutAlias('storage', 'storage'),
+                default => null,
+            };
+
+            if ($basePath !== null) {
+                return $rest === '' ? $basePath : self::join($basePath, $rest);
             }
         }
 
-        if (preg_match('/^[A-Za-z]:\//', $path) === 1 || str_starts_with($path, '/')) {
+        if ($path[0] === '/' || (strlen($path) >= 3 && $path[1] === ':' && $path[2] === '/' && ctype_alpha($path[0]))) {
             return rtrim($path, '/');
         }
 
         return self::join(self::rootPath(), $path);
+    }
+
+    private static function resolveProjectDir(): string
+    {
+        if (self::$projectDirCache !== null) {
+            return self::$projectDirCache;
+        }
+
+        $root = self::rootPath();
+        $platform = self::join($root, 'platform');
+
+        return self::$projectDirCache = is_dir($platform) ? $platform : self::join($root, 'config');
     }
 
     public static function env(string $key, mixed $default = null): mixed
@@ -511,6 +527,8 @@ class SystemConfig
     public static function clearCache(): void
     {
         self::$cache = [];
+        self::$resolvedPathCache = [];
+        self::$projectDirCache = null;
     }
 
     private static function load(string $config): array

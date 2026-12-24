@@ -57,6 +57,11 @@ class Config extends Portal
 
     public static function file(string $file): ObjectPortal1
     {
+        $cached = ObjectPortal1::cached($file);
+        if ($cached !== null) {
+            return $cached;
+        }
+
         $pinker = Pinker::create($file, $file);
         return self::create(new FileConfigStrategy($pinker));
     }
@@ -72,7 +77,7 @@ class Config extends Portal
         }
 
         if (is_string($fileName)) {
-        $fileName = $fileName . '.' . self::ext;
+            $fileName = $fileName . '.' . self::ext;
         }
 
         $folder = SystemConfig::rawPath('app_config', 'config');
@@ -94,6 +99,11 @@ class Config extends Portal
         }
 
         $pinker = Pinker::file($ref);
+        $cached = ObjectPortal1::cached($pinker->getBakedFile());
+        if ($cached !== null) {
+            return $cached;
+        }
+
         return self::create(new FileConfigStrategy($pinker));
     }
 
@@ -113,6 +123,12 @@ class Config extends Portal
     {
         $templateFile = SystemConfig::platformPinooxTemplateFile();
         $bakedFile = Pinker::bakedFileFromSource($templateFile);
+
+        $cached = ObjectPortal1::cached($bakedFile);
+        if ($cached !== null) {
+            return $cached;
+        }
+
         $pinker = Pinker::create(is_file($templateFile) ? $templateFile : '', $bakedFile);
         $strategy = new FileConfigStrategy($pinker);
 
@@ -145,6 +161,12 @@ class Config extends Portal
     {
         $mainFile = SystemConfig::corePath('config/pincore.config.php');
         $bakedFile = Pinker::bakedFileFromSource($mainFile);
+
+        $cached = ObjectPortal1::cached($bakedFile);
+        if ($cached !== null) {
+            return $cached;
+        }
+
         $pinker = Pinker::create(is_file($mainFile) ? $mainFile : '', $bakedFile);
 
         return self::create(new FileConfigStrategy($pinker));

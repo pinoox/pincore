@@ -13,7 +13,9 @@
 
 namespace Pinoox\Component\Kernel;
 
+use Pinoox\Component\Source\Portal;
 use Pinoox\Portal\App\App;
+use Pinoox\Support\IlluminateConfigRepository;
 use Symfony\Component\DependencyInjection\Reference;
 use Illuminate\Container\Container as ContainerIlluminate;
 
@@ -48,8 +50,10 @@ class Container
      */
     public static function destroy(string $name): void
     {
-        if (isset(self::$containers[$name]) && $name !== self::platform)
+        if (isset(self::$containers[$name]) && $name !== self::platform) {
+            Portal::__clearInstanceCache(spl_object_id(self::$containers[$name]));
             unset(self::$containers[$name]);
+        }
     }
 
     /**
@@ -84,8 +88,12 @@ class Container
 
     public static function Illuminate(): ContainerIlluminate
     {
-        if (empty(self::$containerIlluminate))
+        if (empty(self::$containerIlluminate)) {
             self::$containerIlluminate = new ContainerIlluminate();
+            // Pre-bind unified IlluminateConfigRepository so Hash, DatabaseManager,
+            // Validation, and app services share one ArrayAccess+Repository config.
+            self::$containerIlluminate->instance('config', new IlluminateConfigRepository());
+        }
         return self::$containerIlluminate;
     }
 }

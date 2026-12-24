@@ -150,7 +150,22 @@ class FlowManager
 
     public function addFlows(array $flows): void
     {
-        $this->flows = array_unique(array_merge($flows, $this->flows));
+        $merged = array_merge($flows, $this->flows);
+        $unique = [];
+        $seen = [];
+
+        foreach ($merged as $flow) {
+            $key = is_object($flow)
+                ? 'obj:' . spl_object_id($flow)
+                : 'str:' . (string) $flow;
+
+            if (!isset($seen[$key])) {
+                $seen[$key] = true;
+                $unique[] = $flow;
+            }
+        }
+
+        $this->flows = $unique;
     }
 
     /**
@@ -187,7 +202,30 @@ class FlowManager
 
     public function addAliases(array $aliases): void
     {
-        $this->alias = array_merge($this->alias, $aliases);
+        $this->alias = self::mergeAliasesRecursive($this->alias, $aliases);
+    }
+
+    /**
+     * Recursively merge associative alias maps (e.g. `theme => ['front' => ..., 'panel' => ...]`)
+     * so sub-apps never clobber sibling keys on the host app's nested alias groups.
+     */
+    private static function mergeAliasesRecursive(array $base, array $incoming): array
+    {
+        foreach ($incoming as $key => $value) {
+            if (
+                isset($base[$key])
+                && is_array($base[$key])
+                && is_array($value)
+                && !array_is_list($base[$key])
+                && !array_is_list($value)
+            ) {
+                $base[$key] = self::mergeAliasesRecursive($base[$key], $value);
+            } else {
+                $base[$key] = $value;
+            }
+        }
+
+        return $base;
     }
 
     public function getAliasNestedValue(string $key)
